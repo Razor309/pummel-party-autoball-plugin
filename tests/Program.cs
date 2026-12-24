@@ -10,6 +10,18 @@ static class Tests
     static readonly List<CarBody> NoCars = new List<CarBody>();
     static int _failed;
 
+    static void KickoffPlaces()
+    {
+        var p = new Params();
+        for (int i = 0; i < 4; i++)
+        {
+            float x = CarSim.Spawn(p, 0, i).Pos.X;
+            Check(x < -p[P.BallRadius] - p[P.CarRadius], $"Platz {i} liegt am Ball: {x}");
+            Check(CarSim.Spawn(p, 1, i).Pos.X == -x, "Teams starten nicht spiegelgleich");
+            for (int j = 0; j < i; j++) Check(Math.Abs(x - CarSim.Spawn(p, 0, j).Pos.X) >= p[P.CarRadius] * 2, $"Plaetze {i} und {j} ueberlappen");
+        }
+    }
+
     static void Check(bool ok, string what) { if (!ok) { _failed++; Console.WriteLine("    FEHLER: " + what); } }
 
     static int Main()
@@ -24,6 +36,7 @@ static class Tests
             ("Ball: Pfosten und Wand neben dem Tor halten", PostAndWall),
             ("Ball: schnelles Auto tunnelt nicht durch den Ball", NoTunnel),
             ("Ball: eingeklemmt zwischen Auto und Boden bleibt stabil", Squeeze),
+            ("Auto: vier je Team starten ohne Ueberlappung", KickoffPlaces),
             ("Auto: faehrt, springt, Doppelsprung, kein dritter Sprung", CarJump),
             ("Auto: Boost hebt ab, Tank leert und fuellt sich", CarBoost),
             ("Auto: Boost-Tempo bleibt in der Luft erhalten", CarKeepsSpeed),

@@ -21,7 +21,7 @@ namespace Sideswipe
             {
                 var dir = UnityEngine.Random.insideUnitSphere; dir.z = -Mathf.Abs(dir.z) * 0.5f;
                 b._vel[i] = dir.normalized * speed * UnityEngine.Random.Range(0.35f, 1f);
-                Visuals.Shape(root, PrimitiveType.Cube, Vector3.zero, Vector3.one * b._size, Color.Lerp(color, Color.white, UnityEngine.Random.value * 0.35f));
+                Visuals.Shape(root, PrimitiveType.Cube, Vector3.zero, Vector3.one * b._size, Color.Lerp(color, Color.white, UnityEngine.Random.value * 0.35f), 0, true);
             }
         }
 
@@ -65,8 +65,14 @@ namespace Sideswipe
         static float Sin(float cycles) => Mathf.Sin(cycles * 2f * Mathf.PI);
         static float Noise() => (float)Rnd.NextDouble() * 2f - 1f;
 
+        /// The game has a limited number of sound channels. With eight cars the same sound would otherwise use them all up.
+        const float SameSoundPause = 0.08f;
+        static readonly System.Collections.Generic.Dictionary<AudioClip, float> LastPlayed = new System.Collections.Generic.Dictionary<AudioClip, float>();
+
         static void Play(AudioClip clip, float volume, float pitch = 1f)
         {
+            if (LastPlayed.TryGetValue(clip, out float last) && Mathf.Abs(Time.unscaledTime - last) < SameSoundPause) return;
+            LastPlayed[clip] = Time.unscaledTime;
             try { AudioSystem.PlayOneShot(clip, volume, 0f, pitch); }
             catch (Exception e) { Plugin.Log.LogWarning("Ton nicht abgespielt: " + e.Message); }
         }

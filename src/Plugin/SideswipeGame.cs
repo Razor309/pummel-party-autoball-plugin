@@ -25,7 +25,10 @@ namespace Sideswipe
             public bool CanAct;
             public Transform View;
             public GameObject Flame;
+            public Transform BarRoot;
+            public BoostBar Bar;
             public float RamPause;
+            public float Height;              // of the player object above the floor when standing; the game uses the middle of the body
             public Vector3 Nose = Vector3.right;
             public bool Mine => Player.IsOwner;
         }
@@ -48,11 +51,11 @@ namespace Sideswipe
         Pads _pads;
         Transform[] _padViews;
         Vec _lastBallVel;
-        float _nextSnapshot, _nextSetup, _started, _messageUntil;
+        float _nextDiag, _nextSnapshot, _nextSetup, _started, _messageUntil;
         string _message = "";
         Color _messageColor;
         ushort _seq;
-        GUIStyle _style;
+        HudText _scoreText, _messageText, _missingText, _warning;
 
         Phase CurrentPhase => _host ? _match.Phase : _remote.Phase;
 
@@ -76,14 +79,16 @@ namespace Sideswipe
         void Activate(Params p)
         {
             _p = p;
-            foreach (var c in _cars) if (c.View != null) Destroy(c.View.gameObject);
-            _cars.Clear();
+            _cars.Clear();                        // their pictures are below _root
             if (_root != null) Destroy(_root.gameObject);
             _root = new GameObject("Sideswipe").transform;
             Visuals.BuildArena(_root, p);
             _ballView = Visuals.BuildBall(_root, p);
             _pads = new Pads(p);
             _padViews = _pads.Pos.Select(x => Visuals.BuildPad(_root, new Vector3(x.X, x.Y, 0))).ToArray();
+            _scoreText = new HudText(_root, "Spielstand", new Vector3(0, p[P.ArenaHeight] + 2.3f, -2.6f), 20);
+            _messageText = new HudText(_root, "Meldung", new Vector3(0, p[P.ArenaHeight] * 0.66f, -3), 26);
+            _missingText = new HudText(_root, "Fehlendes Plugin", new Vector3(0, -1.6f, -3), 9);
             if (_host) _match = new Match(p);
             else _remote = new RemoteBall();
         }
@@ -124,7 +129,7 @@ namespace Sideswipe
             {
                 GoalExplosion(team);
                 var by = _cars.FirstOrDefault(c => c.Id == scorer);
-                string name = by == null ? "" : by.Team == team ? "\n" + by.Player.GamePlayer.Name : "\nEigentor: " + by.Player.GamePlayer.Name;
+                string name = by == null ? "" : by.Team == team ? "\n<size=60%><noparse>" + by.Player.GamePlayer.Name + "</noparse></size>" : "\n<size=60%>Eigentor: <noparse>" + by.Player.GamePlayer.Name + "</noparse></size>";
                 Show($"TOR FÜR {Visuals.TeamName[team]}!" + name, Visuals.TeamColor[team], _p[P.GoalPause]);
             }
         }
@@ -154,7 +159,7 @@ namespace Sideswipe
             foreach (var c in _cars)
             {
                 if (c.Player.IsDead) continue;
-                Vec pos = c.Mine ? c.State.Pos : Centre(c.Player.transform.position);
+                Vec pos = c.Mine ? c.State.Pos : Centre(c);
                 if (!_pads.Touch(_p, pos, out int pad)) continue;
                 if (c.Mine) c.State.Boost = Mathf.Min(100f, c.State.Boost + _p[P.PadBoost]);
                 Burst.Spawn(_root, _padViews[pad].localPosition, new Color(1f, 0.8f, 0.2f), 10, 7f);
@@ -233,11 +238,18 @@ namespace Sideswipe
         {
             if (c.Mine) return new CarBody { Id = c.Id, Team = c.Team, Pos = c.State.Pos, Vel = c.State.Vel };
             Vector3 v = c.Player.velocity.Value;
-            return new CarBody { Id = c.Id, Team = c.Team, Pos = Centre(c.Player.transform.position), Vel = new Vec(v.x, v.y) };
+            return new CarBody { Id = c.Id, Team = c.Team, Pos = Centre(c), Vel = new Vec(v.x, v.y) };
         }
 
-        Vec Centre(Vector3 feet) => new Vec(feet.x, feet.y + _p[P.CarRadius]);
-        Vector3 Feet(Vec centre) => new Vector3(centre.X, centre.Y - _p[P.CarRadius], 0);
+        /// Where the car is, and where the player object has to be for that.
+        Vec Centre(Car c) { var at = c.Player.transform.position; return new Vec(at.x, at.y - c.Height + _p[P.CarRadius]); }
+        Vector3 BodyAt(Car c) => new Vector3(c.State.Pos.X, c.State.Pos.Y - _p[P.CarRadius] + c.Height, 0);
+
+        static float StandingHeight(SimpleModPlayer player)
+        {
+            var body = player.GetComponentInChildren<CharacterController>(true);
+            return body == null ? 0.9f : (Mathf.Max(body.height / 2, body.radius) - body.center.y) * body.transform.lossyScale.y;
+        }
 
         // ---------------------------------------------------------------- cars
 
@@ -247,6 +259,7 @@ namespace Sideswipe
             {
                 if (c.Player != null) return false;
                 if (c.View != null) Destroy(c.View.gameObject);
+                if (c.BarRoot != null) Destroy(c.BarRoot.gameObject);
                 return true;
             });
             var players = _controller.players;
@@ -270,19 +283,21 @@ namespace Sideswipe
         void AddCar(SimpleModPlayer player, int team, int index)
         {
             var c = new Car { Player = player, Mover = player.CharacterMover, Id = player.GamePlayer.GlobalID, Team = team, Index = index };
+            c.Height = StandingHeight(player);
             c.State = CarSim.Spawn(_p, team, index);
             c.Nose = new Vector3(c.State.Nose.X, 0, 0);
             c.View = Visuals.BuildCar(_root, _p[P.CarRadius], Visuals.TeamColor[team], player.GamePlayer.MOD_UIColor, out c.Flame);
+            c.BarRoot = Visuals.Group(_root, "Tankanzeige");
             foreach (var r in player.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
             _cars.Add(c);
             if (c.Mine && CurrentPhase != Phase.Waiting) PlaceAtKickoff(c);   // joined after the kickoff message
-            Plugin.Log.LogInfo($"Auto fuer Spieler {c.Id}, Team {Visuals.TeamName[team]}.");
+            Plugin.Log.LogInfo($"Auto fuer Spieler {c.Id}, Team {Visuals.TeamName[team]}, Standhoehe {c.Height:0.00}.");
         }
 
         void PlaceAtKickoff(Car c)
         {
             c.State = CarSim.Spawn(_p, c.Team, c.Index);
-            c.Player.TeleportPlayer(Feet(c.State.Pos), Quaternion.LookRotation(new Vector3(c.State.Nose.X, 0, 0)));
+            c.Player.TeleportPlayer(BodyAt(c), Quaternion.LookRotation(new Vector3(c.State.Nose.X, 0, 0)));
             Physics.SyncTransforms();         // otherwise the CharacterController jumps back to its old place
         }
 
@@ -315,6 +330,11 @@ namespace Sideswipe
                 if (input.JumpPressed && c.State.JumpsUsed > jumpsBefore) mover.OnJump?.Invoke();
             }
             MoveBody(c);
+            if (Plugin.Diagnose && !c.Player.GamePlayer.IsAI && Time.time >= _nextDiag)
+            {
+                _nextDiag = Time.time + 0.1f;
+                Plugin.Log.LogInfo($"DIAG t={Time.time:0.00} dt={dt:0.0000}/{Time.deltaTime:0.0000} {phase} pos={c.State.Pos.X:0.00}/{c.State.Pos.Y:0.00} vel={c.State.Vel.X:0.0}/{c.State.Vel.Y:0.0} boden={c.State.Grounded} spruenge={c.State.JumpsUsed} boost={c.State.Boost:0.0} an={c.State.Boosting}");
+            }
 
             mover.Velocity = new Vector3(c.State.Vel.X, c.State.Vel.Y, 0);
             mover.Grounded = c.State.Grounded;
@@ -347,7 +367,7 @@ namespace Sideswipe
             if (agent != null && agent.enabled) agent.enabled = false;
 
             var body = c.Player.transform;
-            Vector3 want = Feet(c.State.Pos);
+            Vector3 want = BodyAt(c);
             var controller = c.Player.Controller;
             if (controller == null || !controller.enabled || !controller.gameObject.activeInHierarchy) { body.position = want; return; }
 
@@ -361,7 +381,7 @@ namespace Sideswipe
             }
             if (Mathf.Abs(dy) > 0.12f)
             {
-                c.State.Pos.Y = got.y + _p[P.CarRadius];
+                c.State.Pos.Y = Centre(c).Y;
                 if (c.State.Vel.Y * dy < 0) c.State.Vel.Y = 0;
                 if (dy > 0) { c.State.Grounded = true; c.State.JumpsUsed = 0; }   // standing on another car
             }
@@ -371,6 +391,7 @@ namespace Sideswipe
 
         void LateUpdate()
         {
+            UpdateHud();
             if (_p == null) return;
             PlaceCamera();
 
@@ -398,7 +419,8 @@ namespace Sideswipe
             foreach (var c in _cars)
             {
                 if (c.Player == null) continue;
-                Vector3 pos = c.Player.transform.position + Vector3.up * _p[P.CarRadius];
+                Vec centre = Centre(c);
+                var pos = new Vector3(centre.X, centre.Y, 0);
                 Vector3 target;
                 bool flame;
                 float flip = 0;
@@ -437,53 +459,41 @@ namespace Sideswipe
             cam.transform.SetPositionAndRotation(new Vector3(0, _p[P.ArenaHeight] / 2, -distance), Quaternion.identity);
         }
 
-        void OnGUI()
-        {
-            float u = Screen.height / 1080f;
-            if (_style == null) _style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+        // ---------------------------------------------------------------- score, messages, boost bar
 
+        void UpdateHud()
+        {
             if (_p == null)
             {
-                if (_wrongVersion) Text(200, 40, "Sideswipe: Der Host hat eine andere Plugin-Version.", Color.yellow, u);
-                else if (Time.time - _started > PluginWarningAfter) Text(200, 40, "Sideswipe: Der Host hat das Plugin nicht.", Color.yellow, u);
+                string why = _wrongVersion ? "Sideswipe: Der Host hat eine andere Plugin-Version."
+                    : Time.time - _started > PluginWarningAfter ? "Sideswipe: Der Host hat das Plugin nicht." : "";
+                var view = Cam(_controller);
+                if (why == "" || view == null) return;
+                if (_warning == null) _warning = new HudText(view.transform, "Hinweis", new Vector3(0, 2.5f, 10), 5);
+                _warning.Set(why, Color.yellow);
                 return;
             }
+            if (_warning != null) { Destroy(_warning.Root); _warning = null; }
 
             var score = _host ? _match.Score : _remote.Score;
-            Text(130, 60, $"<color=#4d8cff>{score[0]}</color> : <color=#ff9933>{score[1]}</color>", Color.white, u);
-            if (Time.time < _messageUntil) Text(400, 80, _message, _messageColor, u);
+            _scoreText.Set($"<color=#4d8cff>{score[0]}</color> : <color=#ff9933>{score[1]}</color>", Color.white);
 
-            if (_host && Time.time - _started > PluginWarningAfter)
-            {
-                var missing = _cars.Select(c => c.Player).Where(x => x != null && !x.IsOwner && x.GamePlayer.NetOwner != null && !_withPlugin.Contains(x.GamePlayer.NetOwner.UserID))
-                    .Select(x => x.GamePlayer.Name).ToArray();
-                if (missing.Length > 0) Text(1000, 30, "Ohne Sideswipe-Plugin: " + string.Join(", ", missing), Color.yellow, u);
-            }
+            float left = _messageUntil - Time.time;
+            _messageText.Root.SetActive(left > 0);
+            if (left > 0) _messageText.Set(_message, new Color(_messageColor.r, _messageColor.g, _messageColor.b, Mathf.Clamp01(left * 4)));
 
-            var cam = Cam(_controller);
-            if (cam == null) return;
+            var missing = _host && Time.time - _started > PluginWarningAfter
+                ? _cars.Select(c => c.Player).Where(x => x != null && !x.IsOwner && x.GamePlayer.NetOwner != null && !_withPlugin.Contains(x.GamePlayer.NetOwner.UserID))
+                    .Select(x => x.GamePlayer.Name).ToArray() : new string[0];
+            _missingText.Set(missing.Length == 0 ? "" : "Ohne Sideswipe-Plugin: " + string.Join(", ", missing), Color.yellow);
+
             foreach (var c in _cars)
             {
                 if (c.Player == null || !c.Mine || c.Player.GamePlayer.IsAI) continue;
-                Vector3 s = cam.WorldToScreenPoint(c.Player.transform.position + Vector3.up * (_p[P.CarRadius] * 2 + 0.7f));
-                float bw = 90 * u, bh = 10 * u;
-                var bar = new Rect(s.x - bw / 2, Screen.height - s.y, bw, bh);
-                Fill(bar, new Color(0, 0, 0, 0.6f));
-                bar.width *= c.State.Boost / 100f;
-                Fill(bar, new Color(1f, 0.75f, 0.1f));
+                if (c.Bar == null) c.Bar = new BoostBar(c.BarRoot);
+                c.Bar.Root.SetActive(!c.Player.IsDead);
+                c.Bar.Set(new Vector3(c.State.Pos.X, c.State.Pos.Y + _p[P.CarRadius] + 0.8f, -1.5f), c.State.Boost / 100f);
             }
-        }
-
-        static void Fill(Rect r, Color c) { var old = GUI.color; GUI.color = c; GUI.DrawTexture(r, Texture2D.whiteTexture); GUI.color = old; }
-
-        void Text(float y, int size, string text, Color color, float u)
-        {
-            _style.fontSize = Mathf.Max(8, (int)(size * u));
-            var r = new Rect(0, y * u, Screen.width, size * 3 * u);
-            _style.normal.textColor = Color.black;
-            GUI.Label(new Rect(r.x + 3 * u, r.y + 3 * u, r.width, r.height), System.Text.RegularExpressions.Regex.Replace(text, "<.*?>", ""), _style);
-            _style.normal.textColor = color;
-            GUI.Label(r, text, _style);
         }
     }
 }

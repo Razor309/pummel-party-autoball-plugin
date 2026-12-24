@@ -11,7 +11,7 @@ namespace Sideswipe.Core
     public static class Wire
     {
         /// <summary>Raise on every change of format or physics. Different versions do not play together.</summary>
-        public const byte Version = 2;
+        public const byte Version = 3;
 
         public static byte[] Setup(Params p) => Write(Msg.Setup, w => { foreach (float f in p.ToArray()) w.Write(f); });
 

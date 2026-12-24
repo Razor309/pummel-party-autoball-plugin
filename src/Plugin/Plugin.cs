@@ -7,15 +7,16 @@ using Sideswipe.Core;
 
 namespace Sideswipe
 {
-    [BepInPlugin("freizeit.sideswipe", "Sideswipe", "0.2.0")]
+    [BepInPlugin("freizeit.sideswipe", "Sideswipe", "0.2.1")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
-        static ConfigEntry<bool> _enabled, _bots;
+        static ConfigEntry<bool> _enabled, _bots, _diagnose;
         static ConfigEntry<string> _modName;
         static readonly ConfigEntry<float>[] Values = new ConfigEntry<float>[(int)P.Count];
 
         internal static bool BotsPlay => _bots.Value;
+        internal static bool Diagnose => _diagnose.Value;
 
         void Awake()
         {
@@ -23,6 +24,7 @@ namespace Sideswipe
             _enabled = Config.Bind("Allgemein", "Aktiv", true, "Plugin ein- oder ausschalten (wirkt nach Neustart)");
             _modName = Config.Bind("Allgemein", "ModName", "MCP_Sideswipe", "Das Plugin greift nur in Minigame-Mods ein, deren Name so beginnt");
             _bots = Config.Bind("Allgemein", "BotsSpielenMit", true, "Einfache Gegner steuern, damit man allein testen kann");
+            _diagnose = Config.Bind("Allgemein", "Diagnose", false, "Schreibt laufend Werte des eigenen Autos ins Log, nur zur Fehlersuche");
             for (int i = 0; i < Values.Length; i++)
             {
                 var d = Params.Defs[i];

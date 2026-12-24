@@ -22,8 +22,10 @@ namespace Sideswipe.Core
         public static CarState Spawn(Params p, int team, int indexInTeam)
         {
             float dir = team == 0 ? -1f : 1f;                // team 0 defends the left goal
-            float x = p[P.ArenaWidth] * 0.25f + indexInTeam * p[P.CarRadius] * 2.4f;
-            x = Math.Min(x, p[P.ArenaWidth] / 2f - p[P.CornerRadius] - p[P.CarRadius]);
+            float step = p[P.CarRadius] * 2.4f, last = p[P.ArenaWidth] / 2f - p[P.CornerRadius] - p[P.CarRadius];
+            float first = Math.Min(p[P.ArenaWidth] * 0.25f, last);
+            int behind = (int)((last - first) / step);       // so many fit behind the first one, the others start in front of it
+            float x = indexInTeam <= behind ? first + indexInTeam * step : Math.Max(p[P.CarRadius], first - (indexInTeam - behind) * step);
             return new CarState
             {
                 Pos = new Vec(dir * x, p[P.CarRadius]), Nose = new Vec(-dir, 0), Boost = 100f, Grounded = true

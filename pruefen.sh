@@ -9,9 +9,12 @@ pids=(); for p in src/Plugin tests tests/PatchCheck tests/MonoHost; do build "$p
 for p in "${pids[@]}"; do wait "$p" || fail=1; done
 [ $fail = 0 ] || exit 1
 
-echo "== Rechenkern"; dotnet tests/bin/Release/net10.0/Sideswipe.Tests.dll || fail=1
+# Beide Teile haengen nicht voneinander ab und laufen gleichzeitig.
+core=tests/bin/lauf.log; log=tests/PatchCheck/bin/lauf.log; root="$(cygpath -w "$PWD")"
+dotnet tests/bin/Release/net10.0/Sideswipe.Tests.dll > "$core" 2>&1 & a=$!
+timeout 60 tests/MonoHost/bin/Release/net10.0/MonoHost.exe "$GAME" "$root\\tests\\PatchCheck\\bin\\Release\\net472\\PatchCheck.exe" "$GAME" "$root\\src\\Plugin\\bin\\Release\\net472\\Sideswipe.Plugin.dll" > "$log" 2>&1 & b=$!
+wait $a || fail=1; wait $b || fail=1
+echo "== Rechenkern"; cat "$core"
 echo; echo "== Eingriffe ins Spiel (in der Laufzeit des Spiels)"
-root="$(cygpath -w "$PWD")"; log=tests/PatchCheck/bin/lauf.log
-timeout 60 tests/MonoHost/bin/Release/net10.0/MonoHost.exe "$GAME" "$root\\tests\\PatchCheck\\bin\\Release\\net472\\PatchCheck.exe" "$GAME" "$root\\src\\Plugin\\bin\\Release\\net472\\Sideswipe.Plugin.dll" > "$log" 2>&1 || fail=1
 grep -aE '^(ok|FEHLER|AUSNAHME|Alle|[0-9]+ Pruef)' "$log"   # Meldungen "cant resolve internal call" sind ohne Unity normal
 exit $fail
