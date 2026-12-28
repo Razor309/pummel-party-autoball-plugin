@@ -57,8 +57,18 @@ namespace Sideswipe
         public static Material Add(Texture tex)
         {
             if (_add == null) _add = Find("Legacy Shaders/Particles/Additive", "Mobile/Particles/Additive", "Particles/Standard Unlit", "Sprites/Default");
-            var m = New(_add, "add" + tex.GetInstanceID()); m.mainTexture = tex; return m;
+            var m = New(_add, "add" + tex.GetInstanceID()); m.mainTexture = tex; Tint(m, Color.white); return m;
         }
+
+        /// The additive shaders are not loaded in a mod scene. The sprite shader draws colour * alpha over background * (1 - alpha):
+        /// with the colour raised and the alpha lowered by the same factor hardly anything of the background is taken away, which is additive.
+        public static void Tint(Material m, Color c)
+        {
+            const float K = 16;
+            if (m.HasProperty("_TintColor")) m.SetColor("_TintColor", new Color(c.r / 2, c.g / 2, c.b / 2, c.a / 2));
+            else m.color = new Color(c.r * K, c.g * K, c.b * K, c.a / K);
+        }
+
 
         /// Covers what is behind it according to its alpha. Uses the vertex colours.
         public static Material Blend(Texture tex)

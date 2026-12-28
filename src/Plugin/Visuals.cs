@@ -38,7 +38,7 @@ namespace Sideswipe
             float hw = p[P.ArenaWidth] / 2, h = p[P.ArenaHeight], r = Mathf.Max(0.05f, p[P.CornerRadius]), gb = p[P.GoalBottom], gt = p.GoalTop;
             float gd = p[P.BallRadius] * 2 + 0.5f, X = hw + gd + 1f, low = -5f, top = h + 1.1f;
             var steel = Art.Lit(new Color(0.16f, 0.18f, 0.27f), 0.45f, 0.2f, Art.Panel);
-            var front = Art.Lit(new Color(0.1f, 0.115f, 0.18f), 0.3f, 0f);
+            var front = Art.Lit(new Color(0.03f, 0.036f, 0.07f), 0.35f, 0f);
             var soft = Art.Add(Art.Soft);
 
             Light(root, new Vector3(0.25f, -0.7f, 1f), 1.05f, new Color(1f, 0.97f, 0.92f));
@@ -81,7 +81,7 @@ namespace Sideswipe
                 {
                     var half = line.FindAll(q => team == 0 ? q.x <= 0.01f : q.x >= -0.01f); Color c = Visuals.TeamColor[team];
                     neon.Band(Art.Flat(Color.Lerp(c, Color.white, 0.35f)), half, -D - 0.02f, 0.045f, 0.045f, Color.white);
-                    neon.Band(soft, half, -D - 0.03f, 0.4f, 0.4f, Visuals.A(c, 0.55f));
+                    neon.Band(soft, half, -D - 0.03f, 0.4f, 0.4f, Visuals.A(c, 0.35f));
                 }
             }
 
@@ -90,7 +90,7 @@ namespace Sideswipe
             for (int team = 0; team < 2; team++)
             {
                 float x0 = team == 0 ? -hw : 0, x1 = team == 0 ? 0 : hw; Color c = Visuals.TeamColor[team];
-                m.Front(glass, x0, 0, x1, h, D, 0, 0, 1, 1, Visuals.A(Color.Lerp(night, c, 0.13f), 0.62f), Visuals.A(Color.Lerp(night, c, 0.06f), 0.5f));
+                m.Front(glass, x0, 0, x1, h, D, 0, 0, 1, 1, Visuals.A(Color.Lerp(night, c, 0.13f), 0.52f), Visuals.A(Color.Lerp(night, c, 0.06f), 0.34f));
                 neon.Front(Art.Add(Art.Grid), x0, 0, x1, h, D - 0.02f, x0 / 7f, 0, x1 / 7f, h / 7f, Visuals.A(c, 0.17f), Visuals.A(c, 0.05f));
                 neon.Front(soft, x0, -0.9f, x1, 1.5f, D - 0.03f, 0, 0, 1, 1, Visuals.A(c, 0.22f));
             }
@@ -116,6 +116,7 @@ namespace Sideswipe
             l.type = LightType.Directional;
             l.transform.rotation = Quaternion.LookRotation(direction);
             l.intensity = strength; l.color = color; l.shadows = LightShadows.None;
+            l.renderMode = strength > 1 ? LightRenderMode.Auto : LightRenderMode.ForceVertex;       // only the main light costs an extra pass
         }
 
         void Goal(Transform root, Model m, Model neon, int team, float hw, float gd, float gb, float gt, Material front)
@@ -275,7 +276,7 @@ namespace Sideswipe
             if (visible) _t.Rotate(new Vector3(vel.Y * 6 * dt, 25f * dt, -vel.X / r * Mathf.Rad2Deg * dt), Space.World);
             Color calm = new Color(0.55f, 0.8f, 1f), a = Color.Lerp(calm, _shot, shine), b = Color.Lerp(calm, _shot2, shine);
             Colour(_trail, a, b, Mathf.Max(0.55f * fast, shine)); _trail.time = 0.18f + 0.25f * fast + 0.2f * shine;
-            _haloLook.SetColor("_TintColor", Visuals.A(a, 0.09f + 0.16f * fast + 0.6f * shine));
+            Art.Tint(_haloLook, Visuals.A(a, 0.12f + 0.16f * fast + 0.6f * shine));
             _halo.localScale = Vector3.one * (1 + 0.5f * shine);
             float height = Mathf.Clamp01((pos.Y - r) / 9f);
             _shadow.Set(visible, pos.X, r * Mathf.Lerp(3f, 1.4f, height), Mathf.Lerp(2f, 1f, height)); _mark.Set(visible && pos.Y > r * 1.6f, pos.X, r * 2.4f, 1.5f);

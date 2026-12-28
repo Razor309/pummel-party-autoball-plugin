@@ -6,9 +6,13 @@ BepInEx-Plugin für Pummel Party 1.14.1k. Es macht aus einer leeren Minigame-Mod
 - `src/Plugin/`: Anbindung ans Spiel (vier Eingriffe, siehe `Patches.cs`), Arena, Autos, Anzeige.
 - `tests/`: Tests des Rechenkerns. `PatchCheck` wendet die Eingriffe auf die echten Spieldateien an, `MonoHost` startet das in der Laufzeit des Spiels.
 
-Stand 0.2.1 (Nachrichtenversion 3): Boost-Pads, Rammen, Tor-Explosion, Splitter, berechnete Geräusche und ausgebaute Autos (`Extras.cs`, `Effects.cs`, `Visuals.cs`). Arena mit eigenem Licht, Spielstand, Meldungen und Tank als Objekte in der Szene (`Hud.cs`), weil `OnGUI` im Mod-Editor nicht zu sehen ist. Im Mod-Editor mit bis zu 8 Bots und mit Tastatur getestet, online noch nicht.
+Stand 0.3.0 (Nachrichtenversion 4), Sideswipe 2: Autos mit Nase, Dach und Rädern fahren auch an Wand und Decke, dazu Air Roll, Flip Reset und Red, Purple, Gold und White Shot. Jeder rechnet sein eigenes Auto und erkennt seine Schüsse selbst, der Host prüft sie und gibt Lage und Schüsse an alle weiter. Mitfahrende Kamera (`Follow` in `Hud.cs`), Stadion und Autos (`Visuals.cs`), Effekte und berechnete Töne (`Effects.cs`), Material und Texturen (`Art.cs`), Zusatztasten (`Keys.cs`). Im Mod-Editor mit bis zu 8 Bots getestet, Zusatztasten und online noch nicht.
 
-Fallen: Die Position der Spielfigur ist die Körpermitte, nicht die Füße (`Height` in `SideswipeGame.cs`). Flächen, die sich verdecken sollen, brauchen Abstand, sonst mischt sie der Tiefenpuffer (Tankbalken). Fehlersuche: `Diagnose = true` in `BepInEx\config\freizeit.sideswipe.cfg`.
+Entwickeln ohne Neustart: `dev/HotReload` einmal nach `BepInEx\plugins\AutoballDev` legen (mit `HotReload.path`), das normale Plugin solange herausnehmen, dann `bash dev/neu.sh <Ordner>`. Nie weitergeben.
+
+In einer Mod-Szene sind nur `Standard` und `Sprites/Default` geladen. Echtes Leuchten entsteht deshalb mit `Art.Tint` (Farbe hoch, Deckkraft runter).
+
+Fallen: Die Position der Spielfigur ist die Körpermitte, nicht die Füße (`Height` in `SideswipeGame.cs`). Flächen, die sich verdecken sollen, brauchen Abstand, sonst mischt sie der Tiefenpuffer (Tankbalken). Fehlersuche: `Diagnose = true` in `BepInEx\config\freizeit.autoball3.cfg`.
 
 Bauen und prüfen (Git Bash, ändert nichts im Spielordner): `bash pruefen.sh`
 

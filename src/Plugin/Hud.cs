@@ -118,7 +118,7 @@ namespace Sideswipe
 
         public bool Alive => _root != null;
         public void Destroy() { if (_root != null) Object.Destroy(_root.gameObject); if (_popRoot != null) Object.Destroy(_popRoot.gameObject); }
-        public void Show(string text, Color color, float seconds) { _text = text; _color = color; _start = Time.time; _until = Time.time + seconds; }
+        public void Show(string text, Color color, float seconds, float y = 0.17f) { _message.Root.transform.localPosition = new Vector3(0, y, 0); _text = text; _color = color; _start = Time.time; _until = Time.time + seconds; }
         public void Pop(string text, Color c, Vector3 at) { _pop.Set(text, c); _popAt = at; _popStart = Time.time; }
 
         static float PopScale(float age) => age < 0.12f ? Mathf.Lerp(0.3f, 1.18f, age / 0.12f) : age < 0.22f ? Mathf.Lerp(1.18f, 1f, (age - 0.12f) / 0.1f) : 1f;
@@ -183,6 +183,16 @@ namespace Sideswipe
 
             float glide = _width < 0 || p[P.CameraGlide] < 0.01f ? 1 : 1 - Mathf.Exp(-dt / p[P.CameraGlide]);
             _at = Vector2.Lerp(_at, mid, glide); _width = Mathf.Lerp(_width < 0 ? width : _width, width, glide);
+            // A fast ball outruns the gliding camera, so ball and car are kept inside the picture. The car comes last and wins.
+            float wide = _width, tall = _width / aspect;
+            void Keep(Vector2 q)
+            {
+                float rx = Mathf.Max(0.5f, wide / 2 - 1.6f);
+                _at.x = Mathf.Clamp(_at.x, q.x - rx, q.x + rx);
+                _at.y = Mathf.Clamp(_at.y, q.y - Mathf.Max(0.4f, tall * 0.36f), q.y + Mathf.Max(0.4f, tall * 0.29f));      // more room below for the game's score panel
+            }
+            Keep(ball);
+            if (cars.Count == 1) Keep(cars[0]);
             _shake = Mathf.MoveTowards(_shake, 0, dt * 0.9f);
             Vector2 wobble = new Vector2(Mathf.PerlinNoise(Time.time * 24, 1) - 0.5f, Mathf.PerlinNoise(3, Time.time * 24) - 0.5f) * (_shake * _shake * 1.6f);
 

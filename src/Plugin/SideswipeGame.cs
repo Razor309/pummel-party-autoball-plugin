@@ -31,7 +31,7 @@ namespace Sideswipe
             public float PoseTime = -9, ShotTime = -9;
             public float RamPause;
             public float Height;              // of the player object above the floor when standing; the game uses the middle of the body
-            public bool Human => Mine && !Player.GamePlayer.IsAI;
+            public bool Human => Mine && (!Player.GamePlayer.IsAI || Id == DevOwn);
             public bool Mine => Player.IsOwner;
         }
 
@@ -50,12 +50,16 @@ namespace Sideswipe
         readonly List<CarBody> _bodies = new List<CarBody>();
         readonly HashSet<ushort> _withPlugin = new HashSet<ushort>();
         readonly List<Pose> _poses = new List<Pose>(), _received = new List<Pose>();
+        internal static int DevOwn = -1;          // development only: show this bot like the own car
+        void ShowAsOwn(int id) { DevOwn = id; foreach (var c in _cars) { c.View?.Destroy(); c.View = new CarView(_root, _p, c.Team, c.Player.GamePlayer.MOD_UIColor, c.Player.GamePlayer.Name, c.Human); } }
+        int _frames; float _slowest, _framesFrom;
         Transform _root;
         Stadium _stadium;
         BallView _ballView;
         Fx _fx;
         Hud _hud;
         Follow _follow;
+        Car _shown;
         Pads _pads;
         Transform[] _padViews;
         Vec _lastBallVel, _lastBall;
@@ -172,7 +176,7 @@ namespace Sideswipe
             Color c = Visuals.ShotColor(shot); var pos = Visuals.V(at, -0.4f); float r = _p[P.BallRadius];
             _shotShown = Time.time;
             _ballView.Shine(shot); Sounds.Shot(shot);
-            _fx.Glow(pos, c, r * 7, 0.22f); _fx.Ring(pos, c, r * 1.5f, r * 9, 0.4f); _fx.Flare(pos, Color.white, r * 6, 0.18f);
+            _fx.Glow(pos, c, r * 7, 0.22f); _fx.Ring(pos, c, r * 1.5f, r * 9, 0.4f); _fx.Flare(pos, Visuals.A(Color.white, 0.6f), r * 5, 0.18f);
             _fx.Sparks(pos, c, 26, 13, 0.22f);
             if (shot == Shot.Red) _fx.Sparks(pos, new Color(0.2f, 0.6f, 1f), 18, 11, 0.22f);
             _hud?.Pop(Visuals.ShotName(shot), Color.Lerp(c, Color.white, 0.15f), pos);
@@ -193,7 +197,7 @@ namespace Sideswipe
                 foreach (var c in _cars) if (c.Mine) PlaceAtKickoff(c);
                 _pads.Reset(); _ballView.Clear();
                 Sounds.Kickoff();
-                _hud?.Show("ANSTOSS", Color.white, _p[P.KickoffDelay]);
+                _hud?.Show("ANSTOSS", Color.white, _p[P.KickoffDelay], -0.03f);
             }
             else if (e == MatchEvent.Goal)
             {
@@ -264,8 +268,8 @@ namespace Sideswipe
             float side = team == 0 ? 1f : -1f;           // team 0 scores in the right goal
             var at = new Vec(side * _p[P.ArenaWidth] / 2, _p[P.GoalBottom] + _p[P.GoalHeight] / 2);
             var pos = Visuals.V(at, -0.3f); Color c1 = Visuals.TeamColor[team];
-            _fx.Glow(pos, Color.white, 16, 0.25f); _fx.Glow(pos, c1, 22, 0.7f); _fx.Flare(pos, Color.white, 14, 0.35f);
-            _fx.Ring(pos, c1, 1, 20, 0.7f); _fx.Ring(pos, Color.white, 0.5f, 12, 0.45f);
+            _fx.Glow(pos, Visuals.A(Color.white, 0.55f), 7, 0.2f); _fx.Glow(pos, Visuals.A(c1, 0.6f), 17, 0.7f); _fx.Flare(pos, Visuals.A(Color.Lerp(c1, Color.white, 0.4f), 0.5f), 10, 0.35f);
+            _fx.Ring(pos, c1, 1, 20, 0.7f); _fx.Ring(pos, Visuals.A(Color.white, 0.6f), 0.5f, 12, 0.45f);
             _fx.Sparks(pos, c1, 110, 24, 0.38f, default, 0.8f); _fx.Smoke(pos, Visuals.A(Color.Lerp(c1, Color.white, 0.5f), 0.45f), 26, 7, 2.2f);
             _fx.Confetti(pos, c1, 90); _fx.Confetti(new Vector3(0, _p[P.ArenaHeight] - 1, -0.5f), c1, 60);
             _stadium.Goal(1 - team); _follow.Shake(1f);
@@ -514,6 +518,12 @@ namespace Sideswipe
             if (_p == null) { WarnWithoutHost(); return; }
             if (_warning != null) { Destroy(_warning.Root); _warning = null; }
             float dt = Time.deltaTime;
+            if (Plugin.Diagnose)
+            {
+                _frames++; _slowest = Mathf.Max(_slowest, Time.unscaledDeltaTime);
+                if (_frames == 300) { Plugin.Log.LogInfo($"300 Bilder in {Time.unscaledTime - _framesFrom:0.0} s, langsamstes {_slowest * 1000:0} ms"); _frames = 0; _slowest = 0; }
+                if (_frames <= 1) _framesFrom = Time.unscaledTime;
+            }
             var phase = CurrentPhase;
             Vec ball = _host ? _match.Ball.Pos : _remote.Shown, ballVel = _host ? _match.Ball.Vel : _remote.Sim.Vel;
             bool visible = phase != Phase.GoalPause;
@@ -563,6 +573,8 @@ namespace Sideswipe
             if (_watched.Count == 0)                    // nobody plays on this machine: show the car next to the ball
             {
                 var near = _cars.Where(c => c.Player != null).OrderBy(c => (Centre(c) - _lastBall).Length).FirstOrDefault();
+                if (_shown != null && _shown.Player != null && _cars.Contains(_shown) && near != null && (Centre(_shown) - _lastBall).Length < (Centre(near) - _lastBall).Length + 4) near = _shown;
+                _shown = near;                          // stays with one car instead of jumping to and fro
                 if (near != null) { Vec at = Centre(near); _watched.Add(new Vector2(at.X, at.Y)); }
             }
             _follow.Update(cam, _p, _watched, new Vector2(_lastBall.X, _lastBall.Y), dt);
