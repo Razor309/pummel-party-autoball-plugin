@@ -2,7 +2,7 @@ using System;
 
 namespace Sideswipe.Core
 {
-    /// <summary>Collision of a circle with the arena. Origin = middle of the floor. Computed, not taken from Unity
+    /// <summary>Collision of a circle with the arena (the ball), and its surface for the cars. Origin = middle of the floor. Computed, not taken from Unity
     /// colliders, so every machine gets the same result.</summary>
     public static class Arena
     {
@@ -52,6 +52,25 @@ namespace Sideswipe.Core
             if (pos.Y > h - r) { pos.Y = h - r; Bounce(ref vel, new Vec(0, -1), bounce, ref contact); }
             if (pos.Y < r) { pos.Y = r; Bounce(ref vel, new Vec(0, 1), bounce, ref contact); }
             return contact;
+        }
+
+        /// <summary>Nearest surface as the cars see it (goals closed). Returns the distance, negative outside. The normal points inwards.</summary>
+        public static float Surface(Params p, Vec pos, out Vec normal)
+        {
+            float hw = p[P.ArenaWidth] / 2f, h = p[P.ArenaHeight], corner = p[P.CornerRadius];
+            float side = pos.X < 0 ? -1f : 1f, ax = Math.Abs(pos.X);
+            bool low = pos.Y < corner, high = pos.Y > h - corner;
+            if (ax > hw - corner && (low || high))
+            {
+                Vec d = pos - new Vec(side * (hw - corner), low ? corner : h - corner);
+                normal = d.NormalizedOr(new Vec(side, 0)) * -1f;
+                return corner - d.Length;
+            }
+            float wall = hw - ax, floor = pos.Y, roof = h - pos.Y;
+            if (floor <= wall && floor <= roof) { normal = new Vec(0, 1); return floor; }
+            if (roof <= wall) { normal = new Vec(0, -1); return roof; }
+            normal = new Vec(-side, 0);
+            return wall;
         }
 
         static void HitPoint(Vec point, ref Vec pos, ref Vec vel, float r, float bounce, ref Contact c)

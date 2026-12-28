@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
 using Sideswipe.Core;
+using Pose = Sideswipe.Core.Pose;
 using UnityEngine;
 using UnityEngine.AI;
 using ZP.Net;
@@ -14,7 +15,7 @@ namespace Sideswipe
     /// </summary>
     sealed class SideswipeGame : MonoBehaviour
     {
-        const float SnapshotInterval = 1f / 30f, SetupInterval = 1f, PluginWarningAfter = 6f;
+        const float SnapshotInterval = 1f / 30f, SetupInterval = 1f, PluginWarningAfter = 6f, RemoteShotSlack = 2.5f;
 
         sealed class Car
         {
@@ -23,13 +24,14 @@ namespace Sideswipe
             public int Id, Team, Index;
             public CarState State;            // only meaningful for cars driven on this machine
             public bool CanAct;
-            public Transform View;
-            public GameObject Flame;
-            public Transform BarRoot;
+            public CarView View;
             public BoostBar Bar;
+            public readonly Keys Keys = new Keys();
+            public Pose Pose;                 // of cars driven elsewhere, as last received
+            public float PoseTime = -9, ShotTime = -9;
             public float RamPause;
             public float Height;              // of the player object above the floor when standing; the game uses the middle of the body
-            public Vector3 Nose = Vector3.right;
+            public bool Human => Mine && !Player.GamePlayer.IsAI;
             public bool Mine => Player.IsOwner;
         }
 
@@ -47,15 +49,19 @@ namespace Sideswipe
         readonly List<Car> _cars = new List<Car>();
         readonly List<CarBody> _bodies = new List<CarBody>();
         readonly HashSet<ushort> _withPlugin = new HashSet<ushort>();
-        Transform _root, _ballView;
+        readonly List<Pose> _poses = new List<Pose>(), _received = new List<Pose>();
+        Transform _root;
+        Stadium _stadium;
+        BallView _ballView;
+        Fx _fx;
+        Hud _hud;
+        Follow _follow;
         Pads _pads;
         Transform[] _padViews;
-        Vec _lastBallVel;
-        float _nextDiag, _nextSnapshot, _nextSetup, _started, _messageUntil;
-        string _message = "";
-        Color _messageColor;
+        Vec _lastBallVel, _lastBall;
+        float _nextDiag, _nextSnapshot, _nextSetup, _nextPose, _started, _shotShown = -9;
         ushort _seq;
-        HudText _scoreText, _messageText, _missingText, _warning;
+        HudText _warning;
 
         Phase CurrentPhase => _host ? _match.Phase : _remote.Phase;
 
@@ -73,24 +79,39 @@ namespace Sideswipe
         void OnDestroy()
         {
             if (Current == this) Current = null;
+            Clear();
+        }
+
+        void Clear()
+        {
+            _cars.Clear();                        // their pictures are below _root
+            _hud?.Destroy(); _hud = null;
             if (_root != null) Destroy(_root.gameObject);
+            Art.Release();
         }
 
         void Activate(Params p)
         {
+            Clear();
             _p = p;
-            _cars.Clear();                        // their pictures are below _root
-            if (_root != null) Destroy(_root.gameObject);
             _root = new GameObject("Sideswipe").transform;
-            Visuals.BuildArena(_root, p);
-            _ballView = Visuals.BuildBall(_root, p);
+            float t = Time.realtimeSinceStartup;
+            _stadium = new Stadium(_root, p);
+            _ballView = new BallView(_root, p);
+            _fx = Fx.Create(_root);
+            _follow = new Follow();
             _pads = new Pads(p);
-            _padViews = _pads.Pos.Select(x => Visuals.BuildPad(_root, new Vector3(x.X, x.Y, 0))).ToArray();
-            _scoreText = new HudText(_root, "Spielstand", new Vector3(0, p[P.ArenaHeight] + 2.3f, -2.6f), 20);
-            _messageText = new HudText(_root, "Meldung", new Vector3(0, p[P.ArenaHeight] * 0.66f, -3), 26);
-            _missingText = new HudText(_root, "Fehlendes Plugin", new Vector3(0, -1.6f, -3), 9);
+            _padViews = _pads.Pos.Select(x => BuildPad(new Vector3(x.X, x.Y, 0))).ToArray();
+            _lastBall = BallSim.Spawn(p);
+            Plugin.Log.LogInfo($"Arena aufgebaut in {(Time.realtimeSinceStartup - t) * 1000:0} ms.");
             if (_host) _match = new Match(p);
             else _remote = new RemoteBall();
+        }
+
+        Transform BuildPad(Vector3 at)
+        {
+            var m = new Model(); m.Sphere(Art.Flat(new Color(1f, 0.75f, 0.12f)), 0.3f, 16, 10); m.Front(Art.Add(Art.Atlas), -0.9f, -0.9f, 0.9f, 0.9f, 0.1f, 0.004f, 0.008f, 0.246f, 0.49f, new Color(1f, 0.7f, 0.1f, 0.6f));
+            return m.Build(_root, "Boost-Kugel", at);
         }
 
         // ---------------------------------------------------------------- messages
@@ -100,8 +121,17 @@ namespace Sideswipe
             if (!Wire.ReadHeader(data, out var type, out byte version)) return;
             if (_host)
             {
-                if (type == Msg.Hello && version == Wire.Version && sender != null) _withPlugin.Add(sender.UserID);
-                return;                       // the host takes nothing else from anyone
+                if (version != Wire.Version || sender == null || _p == null) return;
+                if (type == Msg.Hello) _withPlugin.Add(sender.UserID);
+                // Everyone may only speak for their own cars.
+                if (type == Msg.Pose && Wire.TryPoses(data, _received, out _))
+                    foreach (var q in _received) { var c = _cars.FirstOrDefault(x => x.Id == q.Id); if (c != null && !c.Mine && c.Player.GamePlayer.NetOwner == sender) TakePose(c, q); }
+                if (type == Msg.Shot && Wire.TryShot(data, out _, out int car, out var shot, out var dir, out _))
+                {
+                    var c = _cars.FirstOrDefault(x => x.Id == car);
+                    if (c != null && !c.Mine && c.Player.GamePlayer.NetOwner == sender) HostShot(c, shot, dir, RemoteShotSlack);
+                }
+                return;
             }
 
             _wrongVersion = version != Wire.Version;
@@ -114,6 +144,46 @@ namespace Sideswipe
             if (_p == null) return;
             if (type == Msg.Snapshot && Wire.TrySnap(data, out var s)) _remote.Receive(s);
             if (type == Msg.Event && Wire.TryEvent(data, out var e, out int team, out int scorer)) OnEvent(e, team, scorer);
+            if (type == Msg.Pose && Wire.TryPoses(data, _received, out bool fromHost) && fromHost)
+                foreach (var q in _received) { var c = _cars.FirstOrDefault(x => x.Id == q.Id); if (c != null && !c.Mine) TakePose(c, q); }
+            if (type == Msg.Shot && Wire.TryShot(data, out fromHost, out int who, out var kind, out _, out var at) && fromHost)
+            {
+                var c = _cars.FirstOrDefault(x => x.Id == who);
+                if (c == null || !c.Mine) ShowShot(kind, at);      // the own shot was shown at once
+            }
+        }
+
+        void TakePose(Car c, Pose q)
+        {
+            if (q.HasFlip && !c.Pose.HasFlip && !q.Grounded && c.PoseTime > 0) ShowReset(c);
+            c.Pose = q; c.PoseTime = Time.time;
+        }
+
+        void HostShot(Car c, Shot shot, Vec dir, float slack)
+        {
+            Vec at = _match.Ball.Pos;
+            if (!_match.Shoot(Body(c), shot, dir, slack)) return;
+            NetBridge.Send(_controller, NetRPCDelivery.RELIABLE_ORDERED, Wire.ShotFired(true, c.Id, shot, dir, at));
+            ShowShot(shot, at);
+        }
+
+        void ShowShot(Shot shot, Vec at)
+        {
+            Color c = Visuals.ShotColor(shot); var pos = Visuals.V(at, -0.4f); float r = _p[P.BallRadius];
+            _shotShown = Time.time;
+            _ballView.Shine(shot); Sounds.Shot(shot);
+            _fx.Glow(pos, c, r * 7, 0.22f); _fx.Ring(pos, c, r * 1.5f, r * 9, 0.4f); _fx.Flare(pos, Color.white, r * 6, 0.18f);
+            _fx.Sparks(pos, c, 26, 13, 0.22f);
+            if (shot == Shot.Red) _fx.Sparks(pos, new Color(0.2f, 0.6f, 1f), 18, 11, 0.22f);
+            _hud?.Pop(Visuals.ShotName(shot), Color.Lerp(c, Color.white, 0.15f), pos);
+            _follow.Shake(shot == Shot.Purple ? 0.3f : 0.45f);
+        }
+
+        void ShowReset(Car c)
+        {
+            var pos = Visuals.V(c.Mine ? c.State.Pos : Centre(c), -0.4f);
+            c.View?.Flash(); Sounds.Reset();
+            _fx.Ring(pos, Color.white, 0.4f, 2.6f, 0.3f); _fx.Flare(pos, Color.white, 2f, 0.2f); _fx.Sparks(pos, Color.white, 10, 6, 0.15f);
         }
 
         void OnEvent(MatchEvent e, int team, int scorer)
@@ -121,20 +191,18 @@ namespace Sideswipe
             if (e == MatchEvent.Kickoff)
             {
                 foreach (var c in _cars) if (c.Mine) PlaceAtKickoff(c);
-                _pads.Reset();
+                _pads.Reset(); _ballView.Clear();
                 Sounds.Kickoff();
-                Show("ANSTOSS", Color.white, _p[P.KickoffDelay]);
+                _hud?.Show("ANSTOSS", Color.white, _p[P.KickoffDelay]);
             }
             else if (e == MatchEvent.Goal)
             {
                 GoalExplosion(team);
                 var by = _cars.FirstOrDefault(c => c.Id == scorer);
                 string name = by == null ? "" : by.Team == team ? "\n<size=60%><noparse>" + by.Player.GamePlayer.Name + "</noparse></size>" : "\n<size=60%>Eigentor: <noparse>" + by.Player.GamePlayer.Name + "</noparse></size>";
-                Show($"TOR FÜR {Visuals.TeamName[team]}!" + name, Visuals.TeamColor[team], _p[P.GoalPause]);
+                _hud?.Show($"TOR FÜR {Visuals.TeamName[team]}!" + name, Visuals.TeamColor[team], _p[P.GoalPause]);
             }
         }
-
-        void Show(string text, Color color, float seconds) { _message = text; _messageColor = color; _messageUntil = Time.time + seconds; }
 
         // ---------------------------------------------------------------- frame
 
@@ -162,26 +230,29 @@ namespace Sideswipe
                 Vec pos = c.Mine ? c.State.Pos : Centre(c);
                 if (!_pads.Touch(_p, pos, out int pad)) continue;
                 if (c.Mine) c.State.Boost = Mathf.Min(100f, c.State.Boost + _p[P.PadBoost]);
-                Burst.Spawn(_root, _padViews[pad].localPosition, new Color(1f, 0.8f, 0.2f), 10, 7f);
+                _fx.Sparks(_padViews[pad].localPosition, new Color(1f, 0.8f, 0.2f), 14, 7, 0.2f);
                 Sounds.Pad();
             }
         }
 
+        /// Cars push and ram each other. Every machine moves only its own.
         void UpdateRams()
         {
-            if (CurrentPhase != Phase.Play) return;
+            var phase = CurrentPhase;
+            if (phase == Phase.Waiting || phase == Phase.Kickoff) return;
             foreach (var c in _cars)
             {
                 c.RamPause -= Time.deltaTime;
-                if (!c.Mine || c.RamPause > 0 || c.Player.IsDead) continue;
+                if (!c.Mine || c.Player.IsDead) continue;
                 foreach (var o in _cars)
                 {
                     if (o == c || o.Player.IsDead) continue;
-                    var other = Body(o);
-                    if (!Ram.Hit(_p, c.State.Pos, c.State.Vel, other.Pos, other.Vel, out Vec v)) continue;
-                    c.State.Vel = v; c.State.Grounded = false; c.RamPause = Ram.Pause;
-                    Burst.Spawn(_root, new Vector3(c.State.Pos.X, c.State.Pos.Y, -0.5f), Color.white, 14, 9f);
+                    if (!Bump.Solve(_p, ref c.State, c.Id, Body(o), c.RamPause <= 0 && phase == Phase.Play, out _)) continue;
+                    c.RamPause = Bump.RamPause;
+                    var at = Visuals.V((c.State.Pos + Centre(o)) * 0.5f, -0.5f);
+                    _fx.Sparks(at, new Color(1f, 0.8f, 0.4f), 22, 10, 0.18f); _fx.Ring(at, new Color(1f, 0.85f, 0.6f), 0.3f, 2.4f, 0.25f); _fx.Smoke(at, new Color(0.8f, 0.8f, 0.85f, 0.35f), 5, 2, 0.6f);
                     Sounds.Ram();
+                    if (c.Human) _follow.Shake(0.5f);
                     break;
                 }
             }
@@ -192,16 +263,21 @@ namespace Sideswipe
         {
             float side = team == 0 ? 1f : -1f;           // team 0 scores in the right goal
             var at = new Vec(side * _p[P.ArenaWidth] / 2, _p[P.GoalBottom] + _p[P.GoalHeight] / 2);
-            Burst.Spawn(_root, new Vector3(at.X, at.Y, 0), Visuals.TeamColor[team], 60, 20f);
-            Burst.Spawn(_root, new Vector3(at.X, at.Y, 0), Color.white, 25, 13f);
+            var pos = Visuals.V(at, -0.3f); Color c1 = Visuals.TeamColor[team];
+            _fx.Glow(pos, Color.white, 16, 0.25f); _fx.Glow(pos, c1, 22, 0.7f); _fx.Flare(pos, Color.white, 14, 0.35f);
+            _fx.Ring(pos, c1, 1, 20, 0.7f); _fx.Ring(pos, Color.white, 0.5f, 12, 0.45f);
+            _fx.Sparks(pos, c1, 110, 24, 0.38f, default, 0.8f); _fx.Smoke(pos, Visuals.A(Color.Lerp(c1, Color.white, 0.5f), 0.45f), 26, 7, 2.2f);
+            _fx.Confetti(pos, c1, 90); _fx.Confetti(new Vector3(0, _p[P.ArenaHeight] - 1, -0.5f), c1, 60);
+            _stadium.Goal(1 - team); _follow.Shake(1f);
             Sounds.Goal();
+            float reach = _p[P.ArenaWidth] * 0.3f;
             foreach (var c in _cars)
             {
                 if (!c.Mine) continue;
                 Vec d = c.State.Pos - at;
-                if (d.Length > 10f) continue;
-                c.State.Vel = d.NormalizedOr(new Vec(-side, 0)) * (24f - d.Length * 1.4f) + new Vec(0, 6f);
-                c.State.Grounded = false;
+                if (d.Length > reach) continue;
+                c.State.Vel = d.NormalizedOr(new Vec(-side, 0)) * (_p[P.CarMaxSpeed] * (1 - 0.6f * d.Length / reach)) + new Vec(0, 3f);
+                c.State.Grounded = false; c.State.LoosePause = 0.2f;
             }
         }
 
@@ -234,16 +310,42 @@ namespace Sideswipe
             }
         }
 
+        /// The host passes on all cars, everyone else only sends their own to the host.
+        void SendPoses()
+        {
+            if (Time.time < _nextPose) return;
+            _nextPose = Time.time + SnapshotInterval;
+            _poses.Clear();
+            foreach (var c in _cars) if (c.Mine || (_host && Fresh(c))) _poses.Add(c.Mine ? PoseOf(c) : c.Pose);
+            if (_poses.Count > 0) NetBridge.Send(_controller, NetRPCDelivery.UNRELIABLE_SEQUENCED, Wire.Poses(_host, _poses));
+        }
+
+        Pose PoseOf(Car c) => new Pose
+        {
+            Id = c.Id, Angle = c.State.Angle, Roll = c.State.Roll, Flip = c.State.FlipTime / _p[P.FlipDuration], FlipSpin = c.State.FlipSpin,
+            Boosting = c.State.Boosting, Grounded = c.State.Grounded, HasFlip = c.State.HasFlip
+        };
+
+        static bool Fresh(Car c) => Time.time - c.PoseTime < 0.6f;
+
         CarBody Body(Car c)
         {
-            if (c.Mine) return new CarBody { Id = c.Id, Team = c.Team, Pos = c.State.Pos, Vel = c.State.Vel };
-            Vector3 v = c.Player.velocity.Value;
-            return new CarBody { Id = c.Id, Team = c.Team, Pos = Centre(c), Vel = new Vec(v.x, v.y) };
+            if (c.Mine) return new CarBody { Id = c.Id, Team = c.Team, Pos = c.State.Pos, Vel = c.State.Vel, Angle = c.State.Angle, Roll = c.State.Roll };
+            Vector3 v = c.Player.velocity.Value; var lie = Lie(c, v);
+            return new CarBody { Id = c.Id, Team = c.Team, Pos = Centre(c), Vel = new Vec(v.x, v.y), Angle = lie.Angle, Roll = lie.Roll };
+        }
+
+        /// How a car driven elsewhere lies in the air. Without messages (no plugin) it is guessed from its speed.
+        Pose Lie(Car c, Vector3 v)
+        {
+            if (Fresh(c)) return c.Pose;
+            bool left = Mathf.Abs(v.x) > 0.5f ? v.x < 0 : c.Player.transform.forward.x < 0;
+            return new Pose { Id = c.Id, Angle = left ? M.Pi : 0, Roll = left ? M.Pi : 0, Grounded = Centre(c).Y < _p[P.CarHeight], HasFlip = true };
         }
 
         /// Where the car is, and where the player object has to be for that.
-        Vec Centre(Car c) { var at = c.Player.transform.position; return new Vec(at.x, at.y - c.Height + _p[P.CarRadius]); }
-        Vector3 BodyAt(Car c) => new Vector3(c.State.Pos.X, c.State.Pos.Y - _p[P.CarRadius] + c.Height, 0);
+        Vec Centre(Car c) { var at = c.Player.transform.position; return new Vec(at.x, at.y - c.Height + CarShape.Radius(_p)); }
+        Vector3 BodyAt(Car c) => new Vector3(c.State.Pos.X, c.State.Pos.Y - CarShape.Radius(_p) + c.Height, 0);
 
         static float StandingHeight(SimpleModPlayer player)
         {
@@ -258,8 +360,8 @@ namespace Sideswipe
             _cars.RemoveAll(c =>
             {
                 if (c.Player != null) return false;
-                if (c.View != null) Destroy(c.View.gameObject);
-                if (c.BarRoot != null) Destroy(c.BarRoot.gameObject);
+                c.View?.Destroy();
+                if (c.Bar != null) Destroy(c.Bar.Root);
                 return true;
             });
             var players = _controller.players;
@@ -285,10 +387,10 @@ namespace Sideswipe
             var c = new Car { Player = player, Mover = player.CharacterMover, Id = player.GamePlayer.GlobalID, Team = team, Index = index };
             c.Height = StandingHeight(player);
             c.State = CarSim.Spawn(_p, team, index);
-            c.Nose = new Vector3(c.State.Nose.X, 0, 0);
-            c.View = Visuals.BuildCar(_root, _p[P.CarRadius], Visuals.TeamColor[team], player.GamePlayer.MOD_UIColor, out c.Flame);
-            c.BarRoot = Visuals.Group(_root, "Tankanzeige");
+            c.View = new CarView(_root, _p, team, player.GamePlayer.MOD_UIColor, player.GamePlayer.Name, c.Human);
             foreach (var r in player.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
+            // The cars are much smaller than the players, whose bodies would keep them apart. The core lets cars collide itself.
+            if (player.Controller != null) player.Controller.detectCollisions = false;
             _cars.Add(c);
             if (c.Mine && CurrentPhase != Phase.Waiting) PlaceAtKickoff(c);   // joined after the kickoff message
             Plugin.Log.LogInfo($"Auto fuer Spieler {c.Id}, Team {Visuals.TeamName[team]}, Standhoehe {c.Height:0.00}.");
@@ -297,6 +399,7 @@ namespace Sideswipe
         void PlaceAtKickoff(Car c)
         {
             c.State = CarSim.Spawn(_p, c.Team, c.Index);
+            c.View?.ClearTrail();
             c.Player.TeleportPlayer(BodyAt(c), Quaternion.LookRotation(new Vector3(c.State.Nose.X, 0, 0)));
             Physics.SyncTransforms();         // otherwise the CharacterController jumps back to its old place
         }
@@ -325,21 +428,47 @@ namespace Sideswipe
             else
             {
                 var input = ReadInput(c);
-                int jumpsBefore = c.State.JumpsUsed;
-                CarSim.Step(_p, ref c.State, input, dt);
-                if (input.JumpPressed && c.State.JumpsUsed > jumpsBefore) mover.OnJump?.Invoke();
+                var e = CarSim.Step(_p, ref c.State, input, dt, phase == Phase.Play ? (_host ? _match.Ball : _remote.Sim) : (BallState?)null);
+                ShowCar(c, e, input);
+                if (e.Jumped) mover.OnJump?.Invoke();
+                if (e.Shot != Shot.None) Shoot(c, e.Shot, e.ShotDir);
             }
             MoveBody(c);
             if (Plugin.Diagnose && !c.Player.GamePlayer.IsAI && Time.time >= _nextDiag)
             {
                 _nextDiag = Time.time + 0.1f;
-                Plugin.Log.LogInfo($"DIAG t={Time.time:0.00} dt={dt:0.0000}/{Time.deltaTime:0.0000} {phase} pos={c.State.Pos.X:0.00}/{c.State.Pos.Y:0.00} vel={c.State.Vel.X:0.0}/{c.State.Vel.Y:0.0} boden={c.State.Grounded} spruenge={c.State.JumpsUsed} boost={c.State.Boost:0.0} an={c.State.Boosting}");
+                Plugin.Log.LogInfo($"DIAG t={Time.time:0.00} dt={dt:0.0000}/{Time.deltaTime:0.0000} {phase} pos={c.State.Pos.X:0.00}/{c.State.Pos.Y:0.00} vel={c.State.Vel.X:0.0}/{c.State.Vel.Y:0.0} boden={c.State.Grounded} flip={c.State.HasFlip} winkel={c.State.Angle / M.Deg:0} rolle={c.State.Roll / M.Deg:0} flaeche={c.State.Normal} boost={c.State.Boost:0.0} an={c.State.Boosting}");
             }
 
             mover.Velocity = new Vector3(c.State.Vel.X, c.State.Vel.Y, 0);
             mover.Grounded = c.State.Grounded;
-            if (Mathf.Abs(c.State.Nose.X) > 0.1f) MovementAxis(mover) = new Vector2(Mathf.Sign(c.State.Nose.X), 0);
+            Vec nose = c.State.Nose;
+            if (Mathf.Abs(nose.X) > 0.1f) MovementAxis(mover) = new Vector2(Mathf.Sign(nose.X), 0);
             return true;
+        }
+
+        void ShowCar(Car c, CarEvents e, CarInput input)
+        {
+            var at = Visuals.V(c.State.Pos, -0.3f);
+            if (e.Landed && e.LandSpeed > 2f)
+            {
+                c.View.Land(e.LandSpeed); if (c.Human) Sounds.Land(Mathf.Clamp01(e.LandSpeed / 12));
+                Vec n = c.State.Normal; _fx.Smoke(at - Visuals.V(n) * 0.2f, new Color(0.85f, 0.88f, 0.85f, 0.35f), 4, 1.6f, 0.4f, new Vector2(n.X, n.Y) * 0.6f);
+            }
+            if (e.Jumped) { c.View.Jumped(); _fx.Ring(at, new Color(0.8f, 0.9f, 1f, 0.5f), 0.2f, 1.3f, 0.2f); }
+            if (e.Flipped) { _fx.Ring(at, new Color(0.7f, 0.85f, 1f, 0.7f), 0.3f, 1.9f, 0.25f); if (c.Human) Sounds.Flip(); }
+            if (e.Reset) ShowReset(c);
+            if (c.Human && input.SnapPressed && !c.State.Grounded) Sounds.Roll();
+            if (c.Human && c.State.Boosting) Sounds.Boost();
+        }
+
+        /// The machine that drives the car recognises the shot. Everyone else hears of it through the host.
+        void Shoot(Car c, Shot shot, Vec dir)
+        {
+            if (_host) { HostShot(c, shot, dir, 0.3f); return; }
+            ShowShot(shot, _remote.Sim.Pos);
+            _remote.Shoot(_p, c.Id, shot, dir);
+            NetBridge.Send(_controller, NetRPCDelivery.RELIABLE_ORDERED, Wire.ShotFired(false, c.Id, shot, dir, _remote.Sim.Pos));
         }
 
         CarInput ReadInput(Car c)
@@ -352,15 +481,16 @@ namespace Sideswipe
             }
             if (!c.CanAct || gp.RewiredPlayer == null) return new CarInput();
             var pad = gp.RewiredPlayer;
+            c.Keys.Read(pad, out bool roll, out bool snap);
             return new CarInput
             {
                 Stick = new Vec(pad.GetAxis(InputActions.Horizontal), pad.GetAxis(InputActions.Vertical)),
                 JumpPressed = pad.GetButtonDown(InputActions.MinigameJump),
-                Boost = pad.GetButton(InputActions.UseItemShoot)
+                Boost = pad.GetButton(InputActions.UseItemShoot), RollHeld = roll, SnapPressed = snap
             };
         }
 
-        /// The game object follows the computed car. Only other cars can stop it, then the car takes over the real place.
+        /// The game object follows the computed car, so that the game transfers its place to the others.
         void MoveBody(Car c)
         {
             var agent = Agent(c.Player);
@@ -369,131 +499,90 @@ namespace Sideswipe
             var body = c.Player.transform;
             Vector3 want = BodyAt(c);
             var controller = c.Player.Controller;
-            if (controller == null || !controller.enabled || !controller.gameObject.activeInHierarchy) { body.position = want; return; }
-
-            controller.Move(want - body.position);
-            Vector3 got = body.position;
-            float dx = got.x - want.x, dy = got.y - want.y;
-            if (Mathf.Abs(dx) > 0.02f)
-            {
-                c.State.Pos.X = got.x;
-                if (c.State.Vel.X * dx < 0) c.State.Vel.X = 0;
-            }
-            if (Mathf.Abs(dy) > 0.12f)
-            {
-                c.State.Pos.Y = Centre(c).Y;
-                if (c.State.Vel.Y * dy < 0) c.State.Vel.Y = 0;
-                if (dy > 0) { c.State.Grounded = true; c.State.JumpsUsed = 0; }   // standing on another car
-            }
+            if (controller != null && controller.enabled && controller.gameObject.activeInHierarchy) controller.Move(want - body.position);
+            if ((body.position - want).sqrMagnitude < 0.0004f) return;
+            body.position = want;                 // the core alone decides where the car is
+            Physics.SyncTransforms();
         }
 
         // ---------------------------------------------------------------- picture
 
+        readonly List<Vector2> _watched = new List<Vector2>();
+
         void LateUpdate()
         {
-            UpdateHud();
-            if (_p == null) return;
-            PlaceCamera();
-
+            if (_p == null) { WarnWithoutHost(); return; }
+            if (_warning != null) { Destroy(_warning.Root); _warning = null; }
+            float dt = Time.deltaTime;
             var phase = CurrentPhase;
-            Vec ball = _host ? _match.Ball.Pos : _remote.Shown;
-            Vec ballVel = _host ? _match.Ball.Vel : _remote.Sim.Vel;
-            _ballView.gameObject.SetActive(phase != Phase.GoalPause);
-            _ballView.localPosition = new Vector3(ball.X, ball.Y, 0);
-            _ballView.Rotate(0, 0, -ballVel.X / _p[P.BallRadius] * Mathf.Rad2Deg * Time.deltaTime);
+            Vec ball = _host ? _match.Ball.Pos : _remote.Shown, ballVel = _host ? _match.Ball.Vel : _remote.Sim.Vel;
+            bool visible = phase != Phase.GoalPause;
+            if (visible) _lastBall = ball;
+            _ballView.Update(visible, ball, phase == Phase.Play ? ballVel : new Vec(), dt);
 
             // A sudden change of speed that gravity cannot explain is a hit or a bounce.
-            float jolt = (ballVel - _lastBallVel).Length;
+            Vec change = ballVel - _lastBallVel; float jolt = change.Length;
             _lastBallVel = ballVel;
-            if (phase == Phase.Play && jolt > 5f)
+            if (phase == Phase.Play && jolt > 2.5f && Time.time - _shotShown > 0.12f)
             {
-                Sounds.Ball(Mathf.Clamp01(jolt / 30f));
-                if (jolt > 16f) Burst.Spawn(_root, new Vector3(ball.X, ball.Y, -0.8f), Color.white, 8, 8f);
+                float force = Mathf.Clamp01(jolt / 20f); Vec from = change.NormalizedOr(new Vec(0, 1)); var at = Visuals.V(ball - from * _p[P.BallRadius], -0.4f);
+                Sounds.Ball(force);
+                if (jolt > 5f) { _fx.Ring(at, new Color(0.75f, 0.9f, 1f, 0.8f), 0.3f, 1 + 3 * force, 0.25f); _fx.Sparks(at, new Color(0.7f, 0.9f, 1f), 4 + (int)(14 * force), 4 + 8 * force, 0.16f, new Vector2(from.X, from.Y)); }
+                if (jolt > 12f) _follow.Shake(0.35f * force);
             }
-            for (int i = 0; i < _padViews.Length; i++)
-            {
-                _padViews[i].gameObject.SetActive(_pads.Ready(i));
-                _padViews[i].Rotate(0, 120f * Time.deltaTime, 0);
-            }
+            float goal = _p[P.ArenaWidth] / 2;
+            _stadium.Update(dt, visible ? Mathf.InverseLerp(9, 2, ball.X + goal) : 0, visible ? Mathf.InverseLerp(9, 2, goal - ball.X) : 0);
+            for (int i = 0; i < _padViews.Length; i++) { _padViews[i].gameObject.SetActive(_pads.Ready(i)); _padViews[i].localScale = Vector3.one * (1 + 0.08f * Mathf.Sin(Time.time * 4 + i)); }
 
+            bool still = phase == Phase.Waiting || phase == Phase.Kickoff;
             foreach (var c in _cars)
             {
                 if (c.Player == null) continue;
-                Vec centre = Centre(c);
-                var pos = new Vector3(centre.X, centre.Y, 0);
-                Vector3 target;
-                bool flame;
-                float flip = 0;
                 if (c.Mine)
                 {
-                    target = new Vector3(c.State.Nose.X, c.State.Nose.Y, 0);
-                    flame = c.State.Boosting && phase != Phase.Waiting && phase != Phase.Kickoff;
-                    flip = c.State.FlipTime / CarSim.FlipDuration * 360f;
+                    var q = PoseOf(c);
+                    c.View.Update(new CarView.Look { Pos = c.State.Pos, Vel = still ? new Vec() : c.State.Vel, Angle = q.Angle, Roll = q.Roll, Flip = q.Flip, FlipSpin = q.FlipSpin, Grounded = q.Grounded, Boosting = q.Boosting && !still, Visible = !c.Player.IsDead }, _fx, _p[P.CarMaxSpeed], dt);
+                    if (!c.Human) continue;
+                    if (c.Bar == null) c.Bar = new BoostBar(_root);
+                    c.Bar.Root.SetActive(!c.Player.IsDead);
+                    c.Bar.Set(new Vector3(c.State.Pos.X, c.State.Pos.Y + _p[P.CarLength] * 0.72f, -1f), c.State.Boost / 100f, c.State.Boosting);
                 }
                 else
                 {
-                    // Direction and flame of the others are derived from their speed, that saves messages.
-                    Vector3 v = c.Player.velocity.Value; v.z = 0;
-                    bool air = pos.y > _p[P.CarRadius] + 0.3f;
-                    target = air && v.magnitude > 3f ? v.normalized : new Vector3(c.Player.transform.forward.x < 0 ? -1 : 1, 0, 0);
-                    flame = v.magnitude > _p[P.GroundSpeed] * 1.15f;
+                    Vector3 v = c.Player.velocity.Value; var q = Lie(c, v);
+                    float flip = Mathf.Max(0, q.Flip - (Time.time - c.PoseTime) / _p[P.FlipDuration]);      // goes on between two messages
+                    c.View.Update(new CarView.Look { Pos = Centre(c), Vel = still ? new Vec() : new Vec(v.x, v.y), Angle = q.Angle, Roll = q.Roll, Flip = flip, FlipSpin = q.FlipSpin, Grounded = q.Grounded, Boosting = q.Boosting && !still, Visible = !c.Player.IsDead }, _fx, _p[P.CarMaxSpeed], dt);
                 }
-                c.Nose = Vector3.RotateTowards(c.Nose, target, 14f * Time.deltaTime, 1f);
-                if (c.Nose.sqrMagnitude < 0.01f) c.Nose = target;
-                bool left = c.Nose.x < 0;
-                float angle = Mathf.Atan2(c.Nose.y, Mathf.Abs(c.Nose.x)) * Mathf.Rad2Deg;
-                c.View.gameObject.SetActive(!c.Player.IsDead);
-                c.View.localPosition = pos;
-                c.View.localRotation = Quaternion.Euler(0, left ? 180 : 0, 0) * Quaternion.Euler(0, 0, angle - flip);
-                if (c.Flame.activeSelf != flame) c.Flame.SetActive(flame);
             }
-        }
+            if (!still) SendPoses();
 
-        void PlaceCamera()
-        {
             var cam = Cam(_controller);
             if (cam == null) return;
-            float w = _p[P.ArenaWidth] + _p[P.BallRadius] * 4 + 3, h = _p[P.ArenaHeight] + 3;
-            float tan = Mathf.Tan(cam.fieldOfView * Mathf.Deg2Rad / 2);
-            float distance = Mathf.Max(h / 2 / tan, w / 2 / (tan * cam.aspect)) + 2;
-            cam.transform.SetPositionAndRotation(new Vector3(0, _p[P.ArenaHeight] / 2, -distance), Quaternion.identity);
-        }
-
-        // ---------------------------------------------------------------- score, messages, boost bar
-
-        void UpdateHud()
-        {
-            if (_p == null)
+            _watched.Clear();
+            foreach (var c in _cars) if (c.Player != null && c.Human && !c.Player.IsDead) _watched.Add(new Vector2(c.State.Pos.X, c.State.Pos.Y));
+            if (_watched.Count == 0)                    // nobody plays on this machine: show the car next to the ball
             {
-                string why = _wrongVersion ? "Sideswipe: Der Host hat eine andere Plugin-Version."
-                    : Time.time - _started > PluginWarningAfter ? "Sideswipe: Der Host hat das Plugin nicht." : "";
-                var view = Cam(_controller);
-                if (why == "" || view == null) return;
-                if (_warning == null) _warning = new HudText(view.transform, "Hinweis", new Vector3(0, 2.5f, 10), 5);
-                _warning.Set(why, Color.yellow);
-                return;
+                var near = _cars.Where(c => c.Player != null).OrderBy(c => (Centre(c) - _lastBall).Length).FirstOrDefault();
+                if (near != null) { Vec at = Centre(near); _watched.Add(new Vector2(at.X, at.Y)); }
             }
-            if (_warning != null) { Destroy(_warning.Root); _warning = null; }
+            _follow.Update(cam, _p, _watched, new Vector2(_lastBall.X, _lastBall.Y), dt);
 
-            var score = _host ? _match.Score : _remote.Score;
-            _scoreText.Set($"<color=#4d8cff>{score[0]}</color> : <color=#ff9933>{score[1]}</color>", Color.white);
-
-            float left = _messageUntil - Time.time;
-            _messageText.Root.SetActive(left > 0);
-            if (left > 0) _messageText.Set(_message, new Color(_messageColor.r, _messageColor.g, _messageColor.b, Mathf.Clamp01(left * 4)));
-
+            if (_hud == null || !_hud.Alive) { _hud?.Destroy(); _hud = new Hud(cam, _root); }
             var missing = _host && Time.time - _started > PluginWarningAfter
                 ? _cars.Select(c => c.Player).Where(x => x != null && !x.IsOwner && x.GamePlayer.NetOwner != null && !_withPlugin.Contains(x.GamePlayer.NetOwner.UserID))
                     .Select(x => x.GamePlayer.Name).ToArray() : new string[0];
-            _missingText.Set(missing.Length == 0 ? "" : "Ohne Sideswipe-Plugin: " + string.Join(", ", missing), Color.yellow);
+            _hud.Update(cam, _host ? _match.Score : _remote.Score, _controller.TimeRemaining, missing.Length == 0 ? "" : "Ohne passendes Autoball-Plugin: " + string.Join(", ", missing),
+                visible ? Visuals.V(ball) : (Vector3?)null, _follow.Width);
+        }
 
-            foreach (var c in _cars)
-            {
-                if (c.Player == null || !c.Mine || c.Player.GamePlayer.IsAI) continue;
-                if (c.Bar == null) c.Bar = new BoostBar(c.BarRoot);
-                c.Bar.Root.SetActive(!c.Player.IsDead);
-                c.Bar.Set(new Vector3(c.State.Pos.X, c.State.Pos.Y + _p[P.CarRadius] + 0.8f, -1.5f), c.State.Boost / 100f);
-            }
+        void WarnWithoutHost()
+        {
+            string why = _wrongVersion ? "Autoball: Der Host hat eine andere Plugin-Version."
+                : Time.time - _started > PluginWarningAfter ? "Autoball: Der Host hat das Plugin nicht." : "";
+            var view = Cam(_controller);
+            if (why == "" || view == null) return;
+            if (_warning == null) _warning = new HudText(view.transform, "Hinweis", new Vector3(0, 2.5f, 10), 5);
+            _warning.Set(why, Color.yellow);
         }
     }
 }

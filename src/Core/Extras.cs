@@ -26,26 +26,47 @@ namespace Sideswipe.Core
         public bool Touch(Params p, Vec car, out int pad)
         {
             for (pad = 0; pad < Pos.Length; pad++)
-                if (Ready(pad) && (car - Pos[pad]).Length < p[P.CarRadius] + Radius) { _wait[pad] = p[P.PadRespawn]; return true; }
+                if (Ready(pad) && (car - Pos[pad]).Length < p[P.CarLength] / 2 + Radius) { _wait[pad] = p[P.PadRespawn]; return true; }
             return false;
         }
     }
 
-    /// <summary>Each machine decides for its own cars whether they were hit. The faster car wins, the slower one flies.</summary>
-    public static class Ram
+    /// <summary>Cars push each other. Each machine moves only its own cars, so every car gives way by half.</summary>
+    public static class Bump
     {
-        public const float Pause = 0.5f;
+        public const float RamPause = 0.5f;
 
-        public static bool Hit(Params p, Vec pos, Vec vel, Vec otherPos, Vec otherVel, out Vec newVel)
+        /// <returns>true if the own car was rammed away: the faster car wins, the slower one flies</returns>
+        public static bool Solve(Params p, ref CarState c, int ownId, CarBody other, bool mayRam, out bool touched)
         {
-            newVel = vel;
-            Vec d = pos - otherPos;
-            if (p[P.RamForce] <= 0 || d.Length > p[P.CarRadius] * 2 + 0.35f) return false;
-            Vec n = d.NormalizedOr(new Vec(0, 1));
-            float theirs = Vec.Dot(otherVel, n), mine = -Vec.Dot(vel, n);
-            if (theirs < p[P.RamSpeed] || theirs <= mine) return false;
-            newVel = (n * (theirs * p[P.RamForce]) + new Vec(0, theirs * p[P.RamForce] * 0.45f)).ClampLength(p[P.CarMaxSpeed]);
-            return true;
+            float r = CarShape.Radius(p) * 1.15f, half = CarShape.HalfLine(p), best = 2 * r;
+            touched = false;
+            Vec n = new Vec();
+            for (int i = -1; i <= 1; i++)
+                for (int k = -1; k <= 1; k++)
+                {
+                    Vec d = c.Pos + c.Nose * (half * i) - (other.Pos + Vec.FromAngle(other.Angle) * (half * k));
+                    if (d.Length < best) { best = d.Length; n = d.NormalizedOr(new Vec(0, 1)); touched = true; }
+                }
+            if (!touched) return false;
+            if (best < r * 0.5f)                         // deep inside each other: apart along the line between the middles
+            {
+                Vec d = c.Pos - other.Pos;
+                n = d.Length > 0.01f ? d.NormalizedOr(n) : new Vec(ownId < other.Id ? -1 : 1, 0);
+            }
+
+            float theirs = Vec.Dot(other.Vel, n), mine = -Vec.Dot(c.Vel, n);
+            if (mayRam && p[P.RamForce] > 0 && theirs + mine >= p[P.RamSpeed] && theirs > mine)
+            {
+                float push = Math.Min(theirs + mine, p[P.CarMaxSpeed]) * p[P.RamForce];
+                c.Vel = (n * push + new Vec(0, push * 0.45f)).ClampLength(p[P.CarMaxSpeed]);
+                c.Grounded = false; c.LoosePause = 0.15f;
+                return true;
+            }
+            c.Pos += n * ((2 * r - best) * 0.5f);
+            if (theirs + mine > 0) c.Vel += n * ((theirs + mine) * 0.5f);
+            if (!c.Grounded && n.Y > 0.6f && c.Up.Y > 0.6f) c.HasFlip = true;      // landed on another car
+            return false;
         }
     }
 }

@@ -15,6 +15,7 @@ namespace Sideswipe.Core
         public readonly int[] Score = new int[2];
         public int LastTouch = -1;
         public int ScoringTeam = -1;
+        readonly ShotPause _pause = new ShotPause();
         float _timer, _acc;
 
         public Match(Params p) { P = p; Ball.Pos = BallSim.Spawn(p); }
@@ -36,11 +37,12 @@ namespace Sideswipe.Core
                 _acc = 0;
             }
 
+            _pause.Update(frameTime);
             _acc += frameTime > 0.1f ? 0.1f : frameTime;    // after a hitch: continue instead of catching up
             while (_acc >= BallSim.StepTime)
             {
                 _acc -= BallSim.StepTime;
-                int hit = BallSim.Step(P, ref Ball, cars, BallSim.StepTime);
+                int hit = BallSim.Step(P, ref Ball, cars, BallSim.StepTime, _pause);
                 if (hit >= 0) LastTouch = hit;
 
                 int side = BallSim.GoalSide(P, Ball);
@@ -52,6 +54,18 @@ namespace Sideswipe.Core
                 return MatchEvent.Goal;
             }
             return MatchEvent.None;
+        }
+
+        /// <summary>A car has shot. The owner of the car recognised it; the host only checks whether it is possible.</summary>
+        /// <param name="slack">how far the car may be away, because its message was on the way for a while</param>
+        public bool Shoot(CarBody car, Shot shot, Vec dir, float slack)
+        {
+            if (Phase != Phase.Play || shot == Shot.None || _pause.Active(car.Id)) return false;
+            if (CarShape.Gap(P, car.Pos, car.Angle, Ball.Pos, out _, out _) > P[Core.P.ShotReach] + slack) return false;
+            Shots.Apply(P, ref Ball, shot, dir.NormalizedOr(new Vec(0, 1)));
+            _pause.Start(car.Id);
+            LastTouch = car.Id;
+            return true;
         }
 
         MatchEvent StartKickoff()
@@ -69,12 +83,13 @@ namespace Sideswipe.Core
     public sealed class RemoteBall
     {
         /// <summary>After a predicted own hit, older host states are ignored for this long.</summary>
-        public const float HoldAfterOwnHit = 0.15f;
+        public const float HoldAfterOwnHit = 0.15f, HoldAfterOwnShot = 0.25f;
         const float BlendPerSecond = 12f, SnapDistance = 5f;
 
         public BallState Sim;
         public Phase Phase = Phase.Waiting;
         public readonly int[] Score = new int[2];
+        readonly ShotPause _pause = new ShotPause();
         Vec _error;
         float _acc, _hold;
         ushort _lastSeq;
@@ -96,9 +111,19 @@ namespace Sideswipe.Core
             if (phaseChanged || _error.Length > SnapDistance) _error = new Vec();
         }
 
+        /// <summary>Shows an own shot at once, the host confirms it a moment later.</summary>
+        public void Shoot(Params p, int id, Shot shot, Vec dir)
+        {
+            if (Phase != Phase.Play) return;
+            Shots.Apply(p, ref Sim, shot, dir);
+            _pause.Start(id);
+            _hold = HoldAfterOwnShot;
+        }
+
         public void Update(Params p, List<CarBody> ownCars, float dt)
         {
             _hold -= dt;
+            _pause.Update(dt);
             _error *= (float)System.Math.Exp(-BlendPerSecond * dt);
             if (Phase != Phase.Play) { _acc = 0; return; }
             _acc += dt > 0.1f ? 0.1f : dt;
@@ -106,7 +131,7 @@ namespace Sideswipe.Core
             {
                 _acc -= BallSim.StepTime;
                 if (BallSim.GoalSide(p, Sim) != 0) continue;      // wait for the host to confirm the goal
-                if (BallSim.Step(p, ref Sim, ownCars, BallSim.StepTime) >= 0) _hold = HoldAfterOwnHit;
+                if (BallSim.Step(p, ref Sim, ownCars, BallSim.StepTime, _pause) >= 0) _hold = System.Math.Max(_hold, HoldAfterOwnHit);
             }
         }
     }

@@ -4,9 +4,19 @@ using System.Collections.Generic;
 namespace Sideswipe.Core
 {
     /// <summary>What the ball needs to know about a car. Pos is the centre of the car.</summary>
-    public struct CarBody { public int Id; public int Team; public Vec Pos, Vel; }
+    public struct CarBody { public int Id; public int Team; public Vec Pos, Vel; public float Angle, Roll; }
 
     public struct BallState { public Vec Pos, Vel; }
+
+    /// <summary>Remembers which cars have just shot.</summary>
+    public sealed class ShotPause
+    {
+        readonly Dictionary<int, float> _left = new Dictionary<int, float>();
+        readonly List<int> _ids = new List<int>();
+        public bool Active(int id) => _left.TryGetValue(id, out float t) && t > 0;
+        public void Start(int id) { if (!_left.ContainsKey(id)) _ids.Add(id); _left[id] = Shots.Pause; }
+        public void Update(float dt) { foreach (int id in _ids) _left[id] -= dt; }
+    }
 
     public static class BallSim
     {
@@ -15,7 +25,8 @@ namespace Sideswipe.Core
         public static Vec Spawn(Params p) => new Vec(0, p[P.ArenaHeight] * 0.5f);
 
         /// <summary>One fixed step. Returns the id of the car that hit the ball, or -1.</summary>
-        public static int Step(Params p, ref BallState b, List<CarBody> cars, float dt)
+        /// <param name="pause">cars that have just shot do not touch the ball for a moment</param>
+        public static int Step(Params p, ref BallState b, List<CarBody> cars, float dt, ShotPause pause = null)
         {
             float r = p[P.BallRadius];
             b.Vel.Y -= p[P.BallGravity] * dt;
@@ -25,7 +36,7 @@ namespace Sideswipe.Core
             int hitBy = -1;
             if (cars != null)
                 for (int i = 0; i < cars.Count; i++)
-                    if (HitCar(p, ref b, cars[i])) hitBy = cars[i].Id;
+                    if ((pause == null || !pause.Active(cars[i].Id)) && HitCar(p, ref b, cars[i])) hitBy = cars[i].Id;
 
             b.Vel = b.Vel.ClampLength(p[P.BallMaxSpeed]);
             Arena.Collide(p, ref b.Pos, ref b.Vel, r, p[P.BallBounce], true);
@@ -34,15 +45,15 @@ namespace Sideswipe.Core
 
         static bool HitCar(Params p, ref BallState b, CarBody car)
         {
-            float reach = p[P.BallRadius] + p[P.CarRadius];
-            Vec d = b.Pos - car.Pos;
-            if (d.Length >= reach) return false;
+            float gap = CarShape.Gap(p, car.Pos, car.Angle, b.Pos, out Vec n, out float along);
+            if (gap >= 0) return false;
 
-            Vec n = d.NormalizedOr(new Vec(0, 1));
-            b.Pos = car.Pos + n * reach;
+            b.Pos -= n * gap;
             float vn = Vec.Dot(b.Vel - car.Vel, n);
             if (vn >= 0) return false;                       // already separating
-            b.Vel -= n * ((1f + p[P.HitBounce] + p[P.HitBonus]) * vn);  // the car counts as infinitely heavy
+            // On the wheels the ball hardly bounces, that leaves time for the next jump.
+            float bounce = CarShape.OnWheels(p, car.Angle, car.Roll, n, along) ? 0f : p[P.HitBounce];
+            b.Vel -= n * ((1f + bounce) * vn);               // the car counts as infinitely heavy
             return true;
         }
 

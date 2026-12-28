@@ -2,16 +2,18 @@ using System;
 
 namespace Sideswipe.Core
 {
-    /// <summary>Index of every tunable value. The order is the wire format: only append, never reorder.</summary>
+    /// <summary>Index of every tunable value. The order is the wire format: only append, never reorder (or raise Wire.Version).</summary>
     public enum P
     {
         ArenaWidth, ArenaHeight, CornerRadius, GoalBottom, GoalHeight,
-        BallRadius, BallGravity, BallBounce, BallDrag, BallMaxSpeed,
-        HitBounce, HitBonus,
-        CarRadius, GroundSpeed, GroundAccel, AirAccel, CarGravity, JumpSpeed, DodgeSpeed, CarMaxSpeed,
-        BoostAccel, BoostUsePerSecond, BoostRefillPerSecond,
+        BallRadius, BallGravity, BallBounce, BallDrag, BallMaxSpeed, HitBounce,
+        CarLength, CarHeight, GroundSpeed, GroundAccel, AirAccel, CarGravity, JumpSpeed, DodgeSpeed, CarMaxSpeed,
+        TurnRate, RollRate, SnapTime, FlipDuration,
+        BoostAccel, BoostUsePerSecond, BoostRefillPerSecond, ResetBoost, PadBoost, PadRespawn,
+        ShotReach, WheelAngle, PurplePush, GoldPush, RedPush, PurpleWindow, GoldWindow, RedWindow,
+        RamSpeed, RamForce,
+        CameraMin, CameraMax, CameraMarginX, CameraMarginY, CameraGlide,
         KickoffDelay, GoalPause,
-        PadBoost, PadRespawn, RamSpeed, RamForce,
         Count
     }
 
@@ -28,35 +30,53 @@ namespace Sideswipe.Core
     {
         public static readonly ParamDef[] Defs =
         {
-            new ParamDef("Arena", 28f, 16f, 60f, "Breite der Arena"),
+            new ParamDef("Arena", 34f, 16f, 60f, "Breite der Arena"),
             new ParamDef("Arena", 12f, 8f, 30f, "Höhe der Arena"),
-            new ParamDef("Arena", 2f, 0f, 6f, "Radius der runden Ecken"),
-            new ParamDef("Arena", 2.2f, 0f, 20f, "Unterkante der Tore"),
-            new ParamDef("Arena", 4.5f, 2f, 20f, "Höhe der Tore"),
-            new ParamDef("Ball", 1f, 0.3f, 2.5f, "Ballradius"),
-            new ParamDef("Ball", 13f, 0f, 60f, "Schwerkraft des Balls"),
-            new ParamDef("Ball", 0.75f, 0f, 1f, "Abprallen an Wänden (0 = klebt, 1 = verlustfrei)"),
-            new ParamDef("Ball", 0.12f, 0f, 2f, "Luftwiderstand"),
-            new ParamDef("Ball", 32f, 5f, 60f, "Höchsttempo des Balls"),
-            new ParamDef("Treffer", 0.35f, 0f, 1f, "Abprallen vom Auto"),
-            new ParamDef("Treffer", 0.45f, 0f, 2f, "Zusatzwucht je Aufpralltempo"),
-            new ParamDef("Auto", 0.9f, 0.3f, 2f, "Trefferradius des Autos"),
-            new ParamDef("Auto", 11f, 2f, 30f, "Fahrtempo ohne Boost"),
-            new ParamDef("Auto", 45f, 5f, 200f, "Beschleunigung am Boden"),
-            new ParamDef("Auto", 14f, 0f, 100f, "Steuerung in der Luft"),
-            new ParamDef("Auto", 26f, 5f, 80f, "Schwerkraft des Autos"),
-            new ParamDef("Auto", 11f, 2f, 30f, "Sprungkraft"),
-            new ParamDef("Auto", 12f, 2f, 40f, "Tempo beim Flip (zweiter Sprung mit Richtung)"),
-            new ParamDef("Auto", 21f, 5f, 50f, "Höchsttempo mit Boost"),
-            new ParamDef("Boost", 50f, 0f, 200f, "Schub. Muss über der Schwerkraft des Autos liegen, sonst fliegt es nicht"),
-            new ParamDef("Boost", 45f, 1f, 500f, "Verbrauch pro Sekunde (Tank = 100)"),
-            new ParamDef("Boost", 40f, 0f, 500f, "Auffüllen pro Sekunde am Boden"),
+            new ParamDef("Arena", 2f, 0.5f, 6f, "Radius der runden Ecken"),
+            new ParamDef("Arena", 3.4f, 0f, 20f, "Unterkante der Tore"),
+            new ParamDef("Arena", 4.9f, 2f, 20f, "Höhe der Tore"),
+            new ParamDef("Ball", 0.65f, 0.3f, 2.5f, "Ballradius"),
+            new ParamDef("Ball", 6.5f, 0f, 60f, "Schwerkraft des Balls"),
+            new ParamDef("Ball", 0.7f, 0f, 1f, "Abprallen an Wänden (0 = klebt, 1 = verlustfrei)"),
+            new ParamDef("Ball", 0.1f, 0f, 2f, "Luftwiderstand"),
+            new ParamDef("Ball", 30f, 5f, 60f, "Höchsttempo des Balls"),
+            new ParamDef("Ball", 0.2f, 0f, 1.5f, "Abprallen vom Auto bei normaler Berührung (0 = weich)"),
+            new ParamDef("Auto", 1f, 0.4f, 3f, "Länge des Autos"),
+            new ParamDef("Auto", 0.45f, 0.2f, 1.5f, "Höhe des Autos"),
+            new ParamDef("Auto", 6.5f, 2f, 30f, "Fahrtempo ohne Boost"),
+            new ParamDef("Auto", 26f, 5f, 200f, "Beschleunigung an Boden, Wand und Decke"),
+            new ParamDef("Auto", 3f, 0f, 100f, "Seitliches Lenken in der Luft ohne Boost"),
+            new ParamDef("Auto", 13f, 2f, 80f, "Schwerkraft des Autos"),
+            new ParamDef("Auto", 7.5f, 2f, 30f, "Sprungkraft"),
+            new ParamDef("Auto", 7f, 2f, 40f, "Tempo beim Flip (zweiter Sprung mit Richtung)"),
+            new ParamDef("Auto", 13f, 5f, 50f, "Höchsttempo mit Boost"),
+            new ParamDef("Auto", 400f, 90f, 1500f, "Drehtempo der Nase in der Luft (Grad pro Sekunde)"),
+            new ParamDef("Auto", 540f, 90f, 2000f, "Air Roll gehalten (Grad pro Sekunde)"),
+            new ParamDef("Auto", 0.15f, 0.05f, 1f, "Dauer der halben Rolle in Sekunden"),
+            new ParamDef("Auto", 0.45f, 0.1f, 1.5f, "Dauer eines Flips in Sekunden"),
+            new ParamDef("Boost", 28f, 0f, 200f, "Schub. Muss über der Schwerkraft des Autos liegen, sonst fliegt es nicht"),
+            new ParamDef("Boost", 36f, 1f, 500f, "Verbrauch pro Sekunde (Tank = 100)"),
+            new ParamDef("Boost", 50f, 0f, 500f, "Auffüllen pro Sekunde, solange die Räder Boden, Wand oder Decke berühren"),
+            new ParamDef("Boost", 30f, 0f, 100f, "Boost für einen Flip Reset am Ball"),
+            new ParamDef("Boost", 0f, 0f, 100f, "Boost je Kugel in der Luft (0 = keine Kugeln, wie im Original)"),
+            new ParamDef("Boost", 5f, 0.5f, 60f, "Sekunden, bis eine Kugel wieder da ist"),
+            new ParamDef("Schüsse", 0.26f, 0f, 2f, "So nah müssen Nase, Räder oder Heck am Ball sein"),
+            new ParamDef("Schüsse", 25f, 5f, 80f, "Räder müssen auf so viele Grad genau zum Ball zeigen (Flip Reset)"),
+            new ParamDef("Schüsse", 6f, 0f, 40f, "Schub Purple Shot"),
+            new ParamDef("Schüsse", 9f, 0f, 40f, "Schub Gold Shot"),
+            new ParamDef("Schüsse", 14f, 0f, 40f, "Schub Red Shot und White Shot"),
+            new ParamDef("Schüsse", 0.15f, 0.02f, 1f, "Zeitfenster Purple Shot in Sekunden nach dem Sprung"),
+            new ParamDef("Schüsse", 0.2f, 0.02f, 1f, "Zeitfenster Gold Shot in Sekunden nach dem Flip"),
+            new ParamDef("Schüsse", 0.25f, 0.02f, 1f, "Zeitfenster Red Shot und White Shot in Sekunden nach dem Flip"),
+            new ParamDef("Rammen", 9f, 1f, 50f, "Ab diesem Aufpralltempo wird ein Auto weggerammt"),
+            new ParamDef("Rammen", 0.8f, 0f, 3f, "Wucht beim Rammen (0 = aus)"),
+            new ParamDef("Kamera", 12f, 6f, 60f, "Kleinste sichtbare Breite"),
+            new ParamDef("Kamera", 30f, 8f, 80f, "Größte sichtbare Breite"),
+            new ParamDef("Kamera", 6.3f, 0f, 20f, "Abstand von Ball und Auto zum linken und rechten Bildrand"),
+            new ParamDef("Kamera", 3.2f, 0f, 20f, "Abstand von Ball und Auto zum oberen und unteren Bildrand"),
+            new ParamDef("Kamera", 0.2f, 0f, 2f, "Nachgleiten in Sekunden"),
             new ParamDef("Ablauf", 1.2f, 0f, 5f, "Pause vor dem Anstoß in Sekunden"),
             new ParamDef("Ablauf", 1.8f, 0f, 6f, "Pause nach einem Tor in Sekunden"),
-            new ParamDef("Boost", 60f, 0f, 100f, "Boost je Pad in der Luft (0 = keine Pads)"),
-            new ParamDef("Boost", 5f, 0.5f, 60f, "Sekunden, bis ein Pad wieder da ist"),
-            new ParamDef("Rammen", 9f, 1f, 50f, "Ab diesem Aufpralltempo wird ein Auto weggerammt"),
-            new ParamDef("Rammen", 0.9f, 0f, 3f, "Wucht beim Rammen (0 = aus)"),
         };
 
         readonly float[] _v = new float[(int)P.Count];
@@ -83,6 +103,8 @@ namespace Sideswipe.Core
             float corner = this[P.CornerRadius];
             this[P.GoalHeight] = M.Clamp(this[P.GoalHeight], minGoal, h - 2f * corner);
             this[P.GoalBottom] = M.Clamp(this[P.GoalBottom], corner, h - corner - this[P.GoalHeight]);
+            this[P.CarHeight] = Math.Min(this[P.CarHeight], this[P.CarLength]);
+            this[P.CameraMax] = Math.Max(this[P.CameraMax], this[P.CameraMin]);
             return this;
         }
 
