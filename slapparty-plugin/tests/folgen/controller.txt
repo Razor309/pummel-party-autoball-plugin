@@ -1,0 +1,10 @@
+name LEICHT pad:X
+name STARK pad:Y
+name GRIFF pad:RB
+name SCHILD pad:RT
+name SPEZIAL pad:B
+name SPRUNG pad:A
+name RECHTS stick:R
+name LINKS stick:L
+name HOCH stick:U
+name RUNTER stick:D

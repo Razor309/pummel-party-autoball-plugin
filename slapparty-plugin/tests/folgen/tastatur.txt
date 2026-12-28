@@ -1,0 +1,10 @@
+name LEICHT J
+name STARK K
+name GRIFF L
+name SCHILD LeftShift
+name SPEZIAL I
+name SPRUNG Space
+name RECHTS D
+name LINKS A
+name HOCH W
+name RUNTER S

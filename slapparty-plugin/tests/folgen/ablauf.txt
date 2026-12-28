@@ -1,0 +1,160 @@
+fall Laufen
+setze -4 4 0
+halte RECHTS
+warte 30
+los RECHTS
+erwarte ich Free
+fall Kombo
+setze -0.5 0.5 0
+tipp LEICHT
+warte 14
+tipp LEICHT
+warte 14
+tipp LEICHT
+warte 25
+gesehen zug Jab1
+gesehen zug Jab2
+gesehen zug Jab3
+prozent 8
+fall Seitschlag
+setze -0.6 0.6 0
+halte RECHTS
+tipp LEICHT
+los RECHTS
+warte 30
+gesehen zug SideLight
+prozent 8
+fall Schlag nach oben
+setze -0.6 0.6 0
+halte HOCH
+tipp LEICHT
+los HOCH
+warte 30
+gesehen zug UpLight
+prozent 8
+fall Schlag nach unten
+setze -0.6 0.6 0
+halte RUNTER
+tipp LEICHT
+los RUNTER
+warte 30
+gesehen zug DownLight
+prozent 7
+fall Starker Schlag angetippt
+setze -0.6 0.6 0
+tipp STARK
+warte 50
+gesehen zug SideStrong
+prozent 10
+fall Starker Schlag voll aufgeladen
+setze -0.6 0.6 0
+halte STARK
+warte 90
+los STARK
+warte 40
+gesehen ich Charge
+prozent 12
+fall Schild
+setze -3 3 0
+halte SCHILD
+warte 20
+erwarte ich Shield
+los SCHILD
+warte 12
+erwarte ich Free
+fall Rolle
+setze -3 3 0
+halte SCHILD
+warte 10
+halte RECHTS
+warte 5
+los RECHTS
+los SCHILD
+warte 40
+gesehen ich Roll
+fall Ausweichen auf der Stelle
+setze -3 3 0
+halte SCHILD
+warte 10
+halte RUNTER
+warte 5
+los RUNTER
+los SCHILD
+warte 30
+gesehen ich Spot
+fall Griff, Schlag im Griff, Wurf nach vorn
+setze -0.6 0.6 0
+tipp GRIFF
+warte 15
+erwarte ich Hold
+erwarte gegner Held
+tipp LEICHT
+warte 30
+prozent 2
+halte RECHTS
+warte 4
+los RECHTS
+warte 30
+gesehen zug ThrowForward
+prozent 9
+fall Wurf nach oben
+setze -0.6 0.6 0
+tipp GRIFF
+warte 20
+halte HOCH
+warte 4
+los HOCH
+warte 30
+gesehen zug ThrowUp
+prozent 8
+fall Griff schlaegt Schild
+setze -0.6 0.6 0
+gegner schild
+warte 10
+tipp GRIFF
+warte 15
+gesehen gegner Shield
+erwarte gegner Held
+fall Schild schlaegt Schlag
+setze -0.6 0.6 0
+gegner schild
+warte 10
+tipp LEICHT
+warte 25
+gesehen gegner ShieldStun
+prozent 0
+fall Doppelsprung und Luftschlag
+setze -3 3 0
+tipp SPRUNG
+warte 20
+tipp SPRUNG
+warte 8
+tipp LEICHT
+warte 80
+luft
+gesehen zug NAir
+fall Ausweichen in der Luft
+setze -3 3 0
+tipp SPRUNG
+warte 12
+tipp SCHILD
+warte 90
+gesehen ich AirDodge
+fall Teleport
+setze -3 3 0
+halte HOCH
+tipp SPEZIAL
+los HOCH
+warte 120
+gesehen zug Teleport
+luft
+fall Stampfer
+setze -3 3 0
+halte RUNTER
+tipp SPEZIAL
+los RUNTER
+warte 80
+gesehen zug Stomp
+luft
+fall ende
+setze -4 4 0
