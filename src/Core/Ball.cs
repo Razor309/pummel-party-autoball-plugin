@@ -22,7 +22,8 @@ namespace Sideswipe.Core
     {
         public const float StepTime = 1f / 120f;
 
-        public static Vec Spawn(Params p) => new Vec(0, p[P.ArenaHeight] * 0.5f);
+        /// <summary>At kickoff the ball rests on the floor in the middle.</summary>
+        public static Vec Spawn(Params p) => new Vec(0, p[P.BallRadius]);
 
         /// <summary>One fixed step. Returns the id of the car that hit the ball, or -1.</summary>
         /// <param name="pause">cars that have just shot do not touch the ball for a moment</param>

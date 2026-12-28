@@ -26,13 +26,13 @@ namespace Sideswipe.Core
         public MatchEvent Update(List<CarBody> cars, float frameTime, bool running)
         {
             if (!running) { Phase = Phase.Waiting; ResetBall(); return MatchEvent.None; }
-            if (Phase == Phase.Waiting) return StartKickoff();
+            if (Phase == Phase.Waiting) return StartKickoff(0);      // the game itself has just counted down
 
             if (Phase == Phase.Kickoff || Phase == Phase.GoalPause)
             {
                 _timer -= frameTime;
                 if (_timer > 0) return MatchEvent.None;
-                if (Phase == Phase.GoalPause) return StartKickoff();
+                if (Phase == Phase.GoalPause) return StartKickoff(P[Core.P.KickoffDelay]);
                 Phase = Phase.Play;
                 _acc = 0;
             }
@@ -68,11 +68,11 @@ namespace Sideswipe.Core
             return true;
         }
 
-        MatchEvent StartKickoff()
+        MatchEvent StartKickoff(float delay)
         {
             ResetBall();
             Phase = Phase.Kickoff;
-            _timer = P[Core.P.KickoffDelay];
+            _timer = delay;
             return MatchEvent.Kickoff;
         }
 

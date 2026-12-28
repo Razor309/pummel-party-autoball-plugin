@@ -30,6 +30,7 @@ namespace Sideswipe
             public Pose Pose;                 // of cars driven elsewhere, as last received
             public float PoseTime = -9, ShotTime = -9;
             public float RamPause;
+            public float BotFrom;             // bots react a little late, otherwise both teams mirror each other at kickoff
             public float Height;              // of the player object above the floor when standing; the game uses the middle of the body
             public bool Human => Mine && (!Player.GamePlayer.IsAI || Id == DevOwn);
             public bool Mine => Player.IsOwner;
@@ -196,11 +197,12 @@ namespace Sideswipe
             {
                 foreach (var c in _cars) if (c.Mine) PlaceAtKickoff(c);
                 _pads.Reset(); _ballView.Clear();
-                Sounds.Kickoff();
-                _hud?.Show("ANSTOSS", Color.white, _p[P.KickoffDelay], -0.03f);
+                _kickoffAt = Time.time + (_afterGoal ? _p[P.KickoffDelay] : 0); _counted = int.MaxValue; _afterGoal = false;
+                foreach (var c in _cars) c.BotFrom = _kickoffAt + UnityEngine.Random.Range(0.05f, 0.4f);
             }
             else if (e == MatchEvent.Goal)
             {
+                _afterGoal = true;
                 GoalExplosion(team);
                 var by = _cars.FirstOrDefault(c => c.Id == scorer);
                 string name = by == null ? "" : by.Team == team ? "\n<size=60%><noparse>" + by.Player.GamePlayer.Name + "</noparse></size>" : "\n<size=60%>Eigentor: <noparse>" + by.Player.GamePlayer.Name + "</noparse></size>";
@@ -218,10 +220,25 @@ namespace Sideswipe
             foreach (var c in _cars)
                 if ((_host || c.Mine) && !c.Player.IsDead) _bodies.Add(Body(c));
 
+            Countdown();
             UpdatePads();
             UpdateRams();
             if (_host) UpdateHost();
             else _remote.Update(_p, _bodies, Time.deltaTime);
+        }
+
+        float _kickoffAt; bool _afterGoal; int _counted;           // shown last, 0 = the ball is free
+
+        /// 3, 2, 1, go: as in the original before every kickoff. Before the first one the game counts down itself.
+        void Countdown()
+        {
+            if (_counted <= 0) return;
+            float left = _kickoffAt - Time.time; int n = Mathf.Max(0, Mathf.CeilToInt(left));
+            if (n >= _counted) return;
+            _counted = n;
+            if (n > 0) { _hud?.Show(n.ToString(), Color.white, left - (n - 1), -0.03f); return; }
+            Sounds.Kickoff();
+            _hud?.Show("LOS!", new Color(1f, 0.85f, 0.2f), 0.6f, -0.03f);
         }
 
         void UpdatePads()
@@ -481,7 +498,7 @@ namespace Sideswipe
             if (gp.IsAI)
             {
                 var ball = _host ? _match.Ball : _remote.Sim;
-                return Plugin.BotsPlay && CurrentPhase == Phase.Play ? Bot.Think(_p, c.State, c.Team, ball) : new CarInput();
+                return Plugin.BotsPlay && CurrentPhase == Phase.Play && Time.time >= c.BotFrom ? Bot.Think(_p, c.State, c.Team, ball) : new CarInput();
             }
             if (!c.CanAct || gp.RewiredPlayer == null) return new CarInput();
             var pad = gp.RewiredPlayer;
@@ -489,7 +506,7 @@ namespace Sideswipe
             return new CarInput
             {
                 Stick = new Vec(pad.GetAxis(InputActions.Horizontal), pad.GetAxis(InputActions.Vertical)),
-                JumpPressed = pad.GetButtonDown(InputActions.MinigameJump),
+                JumpPressed = pad.GetButtonDown(InputActions.MinigameJump), JumpHeld = pad.GetButton(InputActions.MinigameJump),
                 Boost = pad.GetButton(InputActions.UseItemShoot), RollHeld = roll, SnapPressed = snap
             };
         }

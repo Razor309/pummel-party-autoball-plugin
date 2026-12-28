@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace Sideswipe
 {
-    [BepInPlugin("freizeit.sideswipe", "Sideswipe", "0.3.0")]
+    [BepInPlugin("freizeit.sideswipe", "Sideswipe", "0.3.1")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
@@ -28,8 +28,8 @@ namespace Sideswipe
         void Awake()
         {
             Log = Logger;
-            // A file of its own: the values of version 0.2 are still in the old one and do not fit the new sizes.
-            var file = new ConfigFile(Path.Combine(Paths.ConfigPath, "freizeit.autoball3.cfg"), true, MetadataHelper.GetMetadata(this));
+            // A file of its own: the values of version 0.3.0 are still in the old one. They were estimates, the new ones are measured.
+            var file = new ConfigFile(Path.Combine(Paths.ConfigPath, "freizeit.autoball4.cfg"), true, MetadataHelper.GetMetadata(this));
             _enabled = file.Bind("Allgemein", "Aktiv", true, "Plugin ein- oder ausschalten (wirkt nach Neustart)");
             _modName = file.Bind("Allgemein", "ModName", "MCP_Sideswipe", "Das Plugin greift nur in Minigame-Mods ein, deren Name so beginnt");
             _bots = file.Bind("Allgemein", "BotsSpielenMit", true, "Einfache Gegner steuern, damit man allein testen kann");

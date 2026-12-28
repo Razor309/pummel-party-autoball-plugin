@@ -26,6 +26,7 @@ static class Tests
             ("Ball: eingeklemmt zwischen Auto und Boden bleibt stabil", Squeeze),
             ("Auto: vier je Team starten ohne Ueberlappung", KickoffPlaces),
             ("Auto: faehrt, wendet, springt, Doppelsprung, kein dritter Sprung", CarJump),
+            ("Auto: Fahrwerte wie im Originalvideo gemessen", AsMeasured),
             ("Auto: Boost hebt ab, Tank leert und fuellt sich", CarBoost),
             ("Auto: Nase dreht mit begrenztem Tempo", CarTurns),
             ("Auto: verlaesst die Arena nie (40 Zufallsfahrten, je 30 s)", CarStaysInside),
@@ -66,7 +67,7 @@ static class Tests
         Check(new Params().Sanitize().SameAs(d), "Standardwerte sollten unveraendert gueltig sein");
         d[P.ArenaWidth] = float.NaN; d[P.BallRadius] = 99;
         d.Sanitize();
-        Check(d[P.ArenaWidth] == 34f && d[P.BallRadius] == 2.5f, "Grenzen greifen nicht");
+        Check(d[P.ArenaWidth] == Params.Defs[(int)P.ArenaWidth].Default && d[P.BallRadius] == 2.5f, "Grenzen greifen nicht");
     }
 
     static void ParamsFuzz()
@@ -90,9 +91,9 @@ static class Tests
         var p = new Params(); var m = new Match(p); float mid = p[P.GoalBottom] + p[P.GoalHeight] / 2;
         Check(m.Update(NoCars, 0.02f, false) == MatchEvent.None && m.Phase == Phase.Waiting, "wartet nicht auf den Start");
         Check(m.Update(NoCars, 0.02f, true) == MatchEvent.Kickoff, "kein Anstoss");
-        for (int i = 0; i < 70; i++) m.Update(NoCars, 0.02f, true);
-        Check(m.Phase == Phase.Play, "Anstoss endet nicht");
-        m.Ball = new BallState { Pos = new Vec(-12, mid), Vel = new Vec(-25, 0) };   // ball into the goal of team 0
+        for (int i = 0; i < 3; i++) m.Update(NoCars, 0.02f, true);
+        Check(m.Phase == Phase.Play, "erster Anstoss wartet noch einmal");
+        m.Ball = new BallState { Pos = new Vec(-7, mid), Vel = new Vec(-25, 0) };   // ball into the goal of team 0
         MatchEvent e = MatchEvent.None;
         for (int i = 0; i < 50 && e == MatchEvent.None; i++) e = m.Update(NoCars, 0.02f, true);
         Check(e == MatchEvent.Goal && m.Score[1] == 1 && m.Score[0] == 0 && m.ScoringTeam == 1, "Tor falsch gezaehlt");
@@ -100,6 +101,8 @@ static class Tests
         int frames = 0; while (e == MatchEvent.None && frames++ < 500) e = m.Update(NoCars, 0.02f, true);
         Check(e == MatchEvent.Kickoff && m.Score[1] == 1, "nach dem Tor kein neuer Anstoss oder doppelt gezaehlt");
         Check(Math.Abs(frames * 0.02f - 1.8f) < 0.1f, $"Torpause dauert {frames * 0.02f}");
+        frames = 0; while (m.Phase == Phase.Kickoff && frames++ < 500) m.Update(NoCars, 0.02f, true);
+        Check(Math.Abs(frames * 0.02f - p[P.KickoffDelay]) < 0.1f, $"Countdown dauert {frames * 0.02f}");
     }
 
     static void WireRoundTrip()
@@ -289,24 +292,47 @@ static class Tests
     static void CarJump()
     {
         var p = new Params();
-        var c = Drive(p, CarSim.Spawn(p, 0, 0), 0.6f, Stick(1, 0));
+        var c = Drive(p, CarSim.Spawn(p, 0, 0), 1f, Stick(1, 0));
         Check(Math.Abs(c.Vel.X - p[P.GroundSpeed]) < 0.1f && c.Grounded, $"Fahrtempo falsch: {c.Vel}");
-        c = Drive(p, c, 1f, Stick(-1, 0));
+        c = Drive(p, c, 1.4f, Stick(-1, 0));
         Check(Math.Abs(c.Vel.X + p[P.GroundSpeed]) < 0.1f && c.Nose.X < -0.99f && c.Up.Y > 0.99f, $"wendet nicht: {c.Vel} {c.Nose} {c.Up}");
         float floor = c.Pos.Y;
-        c = Jump(p, c, new Vec()); Check(!c.Grounded && c.Vel.Y > 7, "Sprung wirkt nicht");
+        c = Jump(p, c, new Vec()); Check(!c.Grounded && c.Vel.Y > p[P.JumpSpeed] * 0.9f, "Sprung wirkt nicht");
         float top = 0; var one = c; for (int i = 0; i < 120; i++) { CarSim.Step(p, ref one, new CarInput(), Dt); top = Math.Max(top, one.Pos.Y - floor); }
         Console.WriteLine($"    ein Sprung {top:0.0} hoch, Tor beginnt bei {p[P.GoalBottom]:0.0}");
         c = Drive(p, c, 0.3f, new CarInput());
-        c = Jump(p, c, new Vec()); Check(c.Vel.Y > 6, "zweiter Sprung wirkt nicht");
+        c = Jump(p, c, new Vec()); Check(c.Vel.Y > p[P.JumpSpeed] * 0.9f, "zweiter Sprung wirkt nicht");
         c = Drive(p, c, 0.3f, new CarInput()); float vy = c.Vel.Y;
         c = Jump(p, c, new Vec()); Check(c.Vel.Y < vy, "dritter Sprung darf nicht wirken");
         c = Drive(p, c, 2.5f, new CarInput()); Check(c.Grounded && c.HasFlip, "landet nicht");
         c = Drive(p, CarSim.Spawn(p, 0, 0), 0.3f, new CarInput()); c = Jump(p, c, new Vec()); c = Drive(p, c, 0.1f, new CarInput());
-        c = Jump(p, c, new Vec(1, 0)); Check(c.Vel.X > 6.5f && c.FlipTime > 0 && !c.HasFlip, "Flip wirkt nicht");
+        c = Jump(p, c, new Vec(1, 0)); Check(c.Vel.X > p[P.DodgeSpeed] * 0.95f && c.FlipTime > 0 && !c.HasFlip, "Flip wirkt nicht");
         c = Drive(p, c, 3f, new CarInput());
         // No time limit: the second jump stays available as long as the car flies.
-        p[P.CarGravity] = 2; c = Jump(p, c, new Vec()); c = Drive(p, c, 3f, new CarInput()); Check(!c.Grounded && c.HasFlip, "zweiter Sprung verfaellt");
+        p[P.CarGravity] = 2; c = Jump(p, c, new Vec()); c = Drive(p, c, 2f, new CarInput()); Check(!c.Grounded && c.HasFlip, "zweiter Sprung verfaellt");
+    }
+
+    /// Lengths in ball diameters (D), taken from the videos frame by frame. See the concept for the places.
+    static void AsMeasured()
+    {
+        var p = new Params(); float d = p[P.BallRadius] * 2;
+        void Is(string what, float v, float lo, float hi, string unit) { Console.WriteLine($"    {what}: {v:0.00} {unit}, im Original {lo:0.0#} bis {hi:0.0#}"); Check(v >= lo && v <= hi, what); }
+        Is("Arena breit", p[P.ArenaWidth] / d, 16.8f, 17.4f, "D"); Is("Arena hoch", p[P.ArenaHeight] / d, 8.9f, 9.3f, "D");
+        (float top, float time) Hop(bool hold)
+        {
+            var c = CarSim.Spawn(p, 0, 0); float y = c.Pos.Y, top = 0, t = 0; CarSim.Step(p, ref c, new CarInput { JumpPressed = true, JumpHeld = hold }, Dt);
+            while (!c.Grounded && t < 5) { CarSim.Step(p, ref c, new CarInput { JumpHeld = hold }, Dt); top = Math.Max(top, c.Pos.Y - y); t += Dt; }
+            return (top / d, t);
+        }
+        Is("Sprung angetippt", Hop(false).top, 0.45f, 0.6f, "D"); Is("Sprung gehalten", Hop(true).top, 1.2f, 1.7f, "D");
+        var drive = Drive(p, CarSim.Spawn(p, 0, 0), 1.5f, Stick(1, 0)); Is("Fahrtempo", drive.Vel.X / d, 5f, 5.4f, "D/s");
+        var boost = Drive(p, CarSim.Spawn(p, 0, 0), 0.1f, Stick(1, 0, true)); Is("Anfahren mit Boost", boost.Vel.X / d / 0.1f, 14f, 19f, "D/s2");
+        boost = Drive(p, CarSim.Spawn(p, 0, 0), 1f, Stick(1, 0, true)); Is("Tempo mit Boost", boost.Vel.X / d, 5.8f, 6.7f, "D/s"); Is("Verbrauch", 100 - boost.Boost, 35f, 37f, "%/s");
+        boost.Boost = 10; Is("Nachladen", Drive(p, boost, 1f, new CarInput()).Boost - 10, 35f, 39f, "%/s");
+        var turn = Drive(p, InAir(new Vec(0, 6), 0, 0), 0.2f, Stick(0, 1)); Is("Nase nach 0,2 s", turn.Angle / M.Deg, 72f, 90f, "Grad von 90");
+        var b = new BallState { Pos = new Vec(0, 8) }; for (int i = 0; i < 60; i++) BallSim.Step(p, ref b, NoCars, Dt); Is("Ball faellt", -b.Vel.Y / d / 0.5f, 3.1f, 4.5f, "D/s2");
+        Check(BallSim.Spawn(p).Y == p[P.BallRadius], "Ball liegt beim Anstoss nicht am Boden");
+        Is("Anstossplatz vorn", -CarSim.Spawn(p, 0, 0).Pos.X / d, 3.1f, 3.4f, "D"); Is("Anstossplatz hinten", -CarSim.Spawn(p, 0, 1).Pos.X / d, 6.4f, 6.8f, "D");
     }
 
     static void CarBoost()
@@ -316,17 +342,17 @@ static class Tests
         c = Drive(p, c, 1f, Stick(0, 1, true));
         Check(c.Pos.Y > 6f && c.Nose.Y > 0.99f, $"Boost hebt nicht ab: {c.Pos}");
         Check(Math.Abs(c.Boost - (100 - p[P.BoostUsePerSecond])) < 1.5f, $"Verbrauch falsch: {c.Boost}");
-        c = Drive(p, CarSim.Spawn(p, 0, 0), 1f, Stick(1, 0, true)); Check(c.Vel.X > 12.5f, $"Boost am Boden zu langsam: {c.Vel}");
+        c = Drive(p, CarSim.Spawn(p, 0, 0), 1f, Stick(1, 0, true)); Check(c.Vel.X > p[P.CarMaxSpeed] - 0.1f, $"Boost am Boden zu langsam: {c.Vel}");
         c.Boost = 0; c = Drive(p, c, 5f, new CarInput()); Check(c.Boost == 100f, "Tank fuellt sich am Boden nicht");
     }
 
     static void CarTurns()
     {
         var p = new Params(); p[P.CarGravity] = 2;
-        var c = Drive(p, InAir(new Vec(0, 6), 0, 0), 0.1f, Stick(0, 1));
-        Check(Math.Abs(c.Angle - 40 * M.Deg) < 0.05f, $"dreht falsch: {c.Angle / M.Deg:0}");
-        c = Drive(p, InAir(new Vec(0, 6), 0, 0), 0.25f, Stick(-1, 0)); Check(c.Nose.Y > 0.5f, "halbe Drehung geht nicht oben herum");
-        c = Drive(p, InAir(new Vec(0, 6), M.Pi, M.Pi), 0.25f, Stick(1, 0)); Check(c.Nose.Y > 0.5f, "halbe Drehung geht nicht oben herum (links)");
+        var c = Drive(p, InAir(new Vec(0, 6), 0, 0), 0.05f, Stick(0, 1));
+        Check(Math.Abs(c.Angle - 36 * M.Deg) < 0.05f, $"dreht falsch: {c.Angle / M.Deg:0}");
+        c = Drive(p, InAir(new Vec(0, 6), 0, 0), 0.12f, Stick(-1, 0)); Check(c.Nose.Y > 0.5f, "halbe Drehung geht nicht oben herum");
+        c = Drive(p, InAir(new Vec(0, 6), M.Pi, M.Pi), 0.12f, Stick(1, 0)); Check(c.Nose.Y > 0.5f, "halbe Drehung geht nicht oben herum (links)");
         c = Drive(p, InAir(new Vec(0, 6), 0, 0), 0.6f, Stick(-1, 0)); Check(c.Nose.X < -0.99f && c.Up.Y < -0.99f, "nach der halben Drehung muss das Dach unten sein");
         c = Drive(p, InAir(new Vec(0, 6), 1, 0), 0.3f, new CarInput()); Check(Math.Abs(c.Angle - 1) < 0.001f, "ohne Stick muss die Nase stehen bleiben");
     }
@@ -373,9 +399,9 @@ static class Tests
         c.Boost = 10; var up = Drive(p, c, 0.3f, Stick(0, 1)); Check(up.Boost > 20, "Tank fuellt sich an der Wand nicht");
         up = Drive(p, up, 1.6f, Stick(-0.6f, 1)); up = Drive(p, up, 0.5f, Stick(-1, 0));
         Check(up.Grounded && up.Normal.Y < -0.9f && up.Up.Y < -0.9f && up.Vel.X < -5, $"faehrt nicht an der Decke: {up.Pos} {up.Normal} {up.Vel}");
-        var fall = Drive(p, up, 2.5f, new CarInput()); Check(fall.Pos.Y < 1f, $"faellt ohne Gas nicht von der Decke: {fall.Pos}");
+        var fall = Drive(p, up, 4f, new CarInput()); Check(fall.Pos.Y < 1f, $"faellt ohne Gas nicht von der Decke: {fall.Pos}");
         Check(fall.Grounded && fall.Up.Y > 0.99f, "steht nach dem Fall nicht auf den Raedern");
-        var jump = Jump(p, Drive(p, c, 0.3f, Stick(0, 1)), new Vec()); Check(jump.Vel.X < -7, "springt nicht von der Wand weg");
+        var jump = Jump(p, Drive(p, c, 0.3f, Stick(0, 1)), new Vec()); Check(jump.Vel.X < -p[P.JumpSpeed] * 0.9f, "springt nicht von der Wand weg");
     }
 
     static void RightsItself()
@@ -442,7 +468,7 @@ static class Tests
     {
         var p = new Params(); float side = p[P.BallRadius] + CarShape.Radius(p) + 0.1f, front = p[P.BallRadius] + p[P.CarLength] / 2 + 0.1f;
         var e = Fire(p, new Vec(0, side), 0, M.Pi, new Vec(), out var c);
-        Check(e.Shot == Shot.Purple && e.ShotDir.Y > 0.99f && c.Vel.Y < -6, $"Purple: {e.Shot} {e.ShotDir} Auto {c.Vel}");
+        Check(e.Shot == Shot.Purple && e.ShotDir.Y > 0.99f && c.Vel.Y < -p[P.JumpSpeed] * 0.9f, $"Purple: {e.Shot} {e.ShotDir} Auto {c.Vel}");
         e = Fire(p, new Vec(front, 0), 0, 0, new Vec(1, 0), out _); Check(e.Shot == Shot.Red && e.ShotDir.X > 0.99f, $"Red: {e.Shot} {e.ShotDir}");
         e = Fire(p, new Vec(-front, 0), 0, 0, new Vec(1, 0), out c); Check(e.Shot == Shot.Gold && e.ShotDir.X < -0.7f && e.ShotDir.Y > 0.1f && !c.HasFlip, $"Gold: {e.Shot} {e.ShotDir}");
         e = Fire(p, new Vec(-front, 0), 0, M.Pi, new Vec(-1, 0), out c); Check(e.Shot == Shot.White && e.ShotDir.X < -0.99f && c.HasFlip && e.Reset, $"White: {e.Shot} {e.ShotDir}");
@@ -497,7 +523,7 @@ static class Tests
     {
         var p = new Params();
         CarState At(float x, float v) { var c = InAir(new Vec(x, 3), 0, 0); c.Vel = new Vec(v, 0); return c; }
-        var me = At(0.9f, 0); Check(Bump.Solve(p, ref me, 9, Body(At(0, 13), 1), true, out _) && me.Vel.X > 8 && me.Vel.Y > 2, $"Rammen wirkt nicht: {me.Vel}");
+        var me = At(0.9f, 0); Check(Bump.Solve(p, ref me, 9, Body(At(0, 13), 1), true, out _) && me.Vel.X > 6 && me.Vel.Y > 2, $"Rammen wirkt nicht: {me.Vel}");
         me = At(0, 13); Check(!Bump.Solve(p, ref me, 9, Body(At(0.9f, 0), 1), true, out bool touched) && touched, "der Schnellere fliegt");
         me = At(0.9f, 0); Check(!Bump.Solve(p, ref me, 9, Body(At(0, 5), 1), true, out _) && me.Pos.X > 0.9f, "zu langsam: soll nur schieben");
         me = At(5, 0); Check(!Bump.Solve(p, ref me, 9, Body(At(0, 13), 1), true, out touched) && !touched, "wirkt aus der Ferne");
@@ -559,7 +585,7 @@ static class Tests
         var p = new Params(); var r = new Random(8); const float delay = 0.08f; int accepted = 0, tries = 60; var jumps = new List<float>();
         for (int k = 0; k < tries; k++)
         {
-            var m = new Match(p); m.Update(NoCars, 0.02f, true); for (int i = 0; i < 70; i++) m.Update(NoCars, 0.02f, true);
+            var m = new Match(p); m.Update(NoCars, 0.02f, true); for (int i = 0; i < p[P.KickoffDelay] / 0.02f + 5; i++) m.Update(NoCars, 0.02f, true);
             var remote = new RemoteBall(); ushort seq = 0; float x = (float)r.NextDouble() * 10 - 5;
             m.Ball = new BallState { Pos = new Vec(x, 5), Vel = Rnd(r, 4, 4) }; remote.Receive(new Snapshot { Seq = ++seq, Phase = Phase.Play, Ball = m.Ball });
             var c = InAir(new Vec(x - 2.2f, 5), 0, 0); c.Vel = new Vec(6, 3); bool flipped = false, fired = false;

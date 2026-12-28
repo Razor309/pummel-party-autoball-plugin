@@ -2,7 +2,7 @@ using System;
 
 namespace Sideswipe.Core
 {
-    public struct CarInput { public Vec Stick; public bool JumpPressed, Boost, RollHeld, SnapPressed; }
+    public struct CarInput { public Vec Stick; public bool JumpPressed, JumpHeld, Boost, RollHeld, SnapPressed; }
 
     /// <summary>State of a car that is driven on this machine. Pos is the centre.
     /// Angle is where the nose points. Roll turns the car around its own length: at 0 the roof is to the left of the nose,
@@ -21,6 +21,7 @@ namespace Sideswipe.Core
         public float ArmTime;               // since that jump
         public float ShotPause, ResetPause, LoosePause;
         public float SnapLeft;              // rest of a half roll
+        public float HoldLeft; public Vec HoldDir;   // a held jump button lifts the car for this much longer
 
         public Vec Nose => Vec.FromAngle(Angle);
         public Vec Up => CarShape.Up(Angle, Roll);
@@ -103,15 +104,15 @@ namespace Sideswipe.Core
 
     public static class CarSim
     {
-        const float StickDead = 0.3f, LooseSpeed = 0.8f;
+        const float StickDead = 0.3f, LooseSpeed = 0.8f, HoldTime = 0.2f, TurnEase = 11f, TurnSlowest = 60f, BrakeFactor = 1.5f;
 
         public static CarState Spawn(Params p, int team, int indexInTeam)
         {
             float dir = team == 0 ? -1f : 1f;                // team 0 defends the left goal
-            float step = p[P.CarLength] * 1.5f, last = p[P.ArenaWidth] / 2f - p[P.CornerRadius] - p[P.CarLength] / 2f;
-            float first = Math.Min(p[P.ArenaWidth] * 0.25f, last);
-            int behind = (int)((last - first) / step);       // so many fit behind the first one, the others start in front of it
-            float x = indexInTeam <= behind ? first + indexInTeam * step : Math.Max(p[P.CarLength], first - (indexInTeam - behind) * step);
+            // The first two places are those of the original (3.2 and 6.7 ball diameters), the others lie between them and in front.
+            float w = p[P.ArenaWidth], last = w / 2f - p[P.CornerRadius] - p[P.CarLength] / 2f;
+            float near = w * 0.19f, far = Math.Min(w * 0.39f, last);
+            float x = indexInTeam == 0 ? near : indexInTeam == 1 ? far : indexInTeam == 2 ? (near + far) / 2f : near / 2f;
             bool left = dir > 0;
             return new CarState
             {
@@ -147,6 +148,9 @@ namespace Sideswipe.Core
             if (c.Boosting) c.Boost = Math.Max(0f, c.Boost - p[P.BoostUsePerSecond] * dt);
             else if (c.Grounded) c.Boost = Math.Min(100f, c.Boost + p[P.BoostRefillPerSecond] * dt);
 
+            if (c.HoldLeft > 0 && inp.JumpHeld && !c.Grounded) { c.Vel += c.HoldDir * (p[P.JumpHold] * Math.Min(dt, c.HoldLeft)); c.HoldLeft -= dt; }
+            else c.HoldLeft = 0;
+
             if (c.Grounded) Drive(p, ref c, inp, dt); else Fly(p, ref c, inp, dt, ref ev);
             if (ball.HasValue) TouchBall(p, ref c, ball.Value, ref ev);
         }
@@ -156,11 +160,12 @@ namespace Sideswipe.Core
             if (c.Grounded)
             {
                 c.Vel += c.Normal * p[P.JumpSpeed];
+                c.HoldDir = c.Normal; c.HoldLeft = HoldTime;
                 c.Grounded = false; c.HasFlip = true; c.LoosePause = 0.1f; ev.Jumped = true;
                 return;
             }
             if (!c.HasFlip) return;
-            c.HasFlip = false; c.ArmTime = 0;
+            c.HasFlip = false; c.ArmTime = 0; c.HoldLeft = 0;
             if (inp.Stick.Length > StickDead)
             {
                 c.FlipDir = inp.Stick.NormalizedOr(new Vec(1, 0));
@@ -178,7 +183,7 @@ namespace Sideswipe.Core
             {
                 Vec up = c.Up;                      // always away from the wheels, not always upwards
                 float along = Vec.Dot(c.Vel, up);
-                c.Vel += up * (Math.Max(p[P.JumpSpeed], along + p[P.JumpSpeed] * 0.5f) - along);
+                c.Vel += up * (Math.Max(p[P.JumpSpeed], along + p[P.JumpSpeed]) - along);
                 c.Armed = Shot.Purple; ev.Jumped = true;
             }
         }
@@ -200,7 +205,7 @@ namespace Sideswipe.Core
             bool fasterThanWanted = Math.Abs(speed) > Math.Abs(target) && speed * target > 0;
             if (c.Boosting) speed += facing * p[P.BoostAccel] * dt;
             if (!(c.Boosting && (fasterThanWanted || want == 0)))
-                speed = M.MoveTowards(speed, target, p[P.GroundAccel] * dt * (want == 0 ? 0.5f : fasterThanWanted ? 0.35f : 1f));
+                speed = M.MoveTowards(speed, target, p[P.GroundAccel] * dt * (want == 0 ? 0.5f : fasterThanWanted ? 0.35f : speed * target < 0 ? BrakeFactor : 1f));
             speed = M.Clamp(speed, -p[P.CarMaxSpeed], p[P.CarMaxSpeed]);
 
             c.Pos += along * (speed * dt);
@@ -226,7 +231,9 @@ namespace Sideswipe.Core
             bool steering = inp.Stick.Length > StickDead, flipping = c.FlipTime > 0;
             if (steering && !flipping)
             {
-                float want = inp.Stick.Angle, step = p[P.TurnRate] * M.Deg * dt, d = M.Wrap(want - c.Angle);
+                float want = inp.Stick.Angle, d = M.Wrap(want - c.Angle);
+                // Turns fast and slows down shortly before the wanted direction, as measured in the original.
+                float step = Math.Min(p[P.TurnRate] * M.Deg, Math.Max(TurnSlowest * M.Deg, Math.Abs(d) * TurnEase)) * dt;
                 if (Math.Abs(d) > 3f) c.Angle = M.Wrap(c.Angle + (Math.Cos(c.Angle) >= 0 ? step : -step));   // half a turn: over the top
                 else c.Angle = M.TurnTowards(c.Angle, want, step);
             }
@@ -339,7 +346,7 @@ namespace Sideswipe.Core
             Vec ahead = ball.Pos + ball.Vel * 0.25f, d = ahead - c.Pos;
             float near = p[P.BallRadius] + p[P.CarLength];
             bool behind = d.X * attack > 0.2f;
-            var inp = new CarInput();
+            var inp = new CarInput { JumpHeld = true };
 
             if (c.Grounded)
             {
