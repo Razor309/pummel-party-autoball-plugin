@@ -7,6 +7,8 @@ BepInEx-Plugins für Pummel Party 1.14.1k. Jeder Mitspieler braucht dieselben Pl
 | `sideswipe-plugin/` | Autoball, ab 0.4.0 auch Autokorb | `MCP_Sideswipe`, `MCP_Hoops` |
 | `slapparty-plugin/` | Slap Party 2 | `MCP_Slap_Party_2` |
 | `dodgeball-plugin/` | TF2 Dodgeball | `MCP_Dodgeball` |
+| `blobvolley-plugin/` | Blob-Volleyball (Blobby Volley) | `MCP_Blob_Volley` |
+| `haxball-plugin/` | Scheibenkick (HaxBall) | `MCP_Scheibenkick` |
 
 Die Mods dazu baut das Repo `pummel-party-minigames`. Dort liegt dieses Repo als Ordner `plugins/`.
 
