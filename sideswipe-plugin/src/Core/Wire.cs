@@ -20,7 +20,7 @@ namespace Sideswipe.Core
     public static class Wire
     {
         /// <summary>Raise on every change of format or physics. Different versions do not play together.</summary>
-        public const byte Version = 5;
+        public const byte Version = 6;
 
         public static byte[] Setup(Params p) => Write(Msg.Setup, w => { foreach (float f in p.ToArray()) w.Write(f); });
 
@@ -99,7 +99,7 @@ namespace Sideswipe.Core
                 s.Ball.Vel = new Vec(r.ReadSingle(), r.ReadSingle());
                 s.ScoreA = r.ReadByte(); s.ScoreB = r.ReadByte();
             }
-            return s.Phase <= Phase.GoalPause && s.Ball.Pos.IsFinite && s.Ball.Vel.IsFinite;
+            return s.Phase <= Phase.Sink && s.Ball.Pos.IsFinite && s.Ball.Vel.IsFinite;
         }
 
         public static bool TryEvent(byte[] d, out MatchEvent e, out int team, out int scorer)
@@ -107,7 +107,7 @@ namespace Sideswipe.Core
             e = MatchEvent.None; team = scorer = -1;
             if (!Is(d, Msg.Event, 6)) return false;
             using (var r = Reader(d)) { e = (MatchEvent)r.ReadByte(); team = r.ReadSByte(); scorer = r.ReadInt16(); }
-            return e == MatchEvent.Kickoff || (e == MatchEvent.Goal && (team == 0 || team == 1));
+            return e == MatchEvent.Kickoff || ((e == MatchEvent.Goal || e == MatchEvent.Burst || e == MatchEvent.Save) && (team == 0 || team == 1));
         }
 
         public static bool TryPoses(byte[] d, List<Pose> into, out bool fromHost)

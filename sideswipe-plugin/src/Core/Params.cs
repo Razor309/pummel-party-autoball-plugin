@@ -14,6 +14,8 @@ namespace Sideswipe.Core
         RamSpeed, RamForce,
         CameraMin, CameraMax, CameraMarginX, CameraMarginY, CameraGlide,
         KickoffDelay, GoalPause,
+        // since version 6, used by the hoops mode. The defaults below leave Autoball as it was.
+        Mode, RimHeight, HoopDepth, RimRadius, RimBounce, NetCurve, KickoffSpeed, SinkTime, ShortTeamBoost,
         Count
     }
 
@@ -78,6 +80,15 @@ namespace Sideswipe.Core
             new ParamDef("Kamera", 0.2f, 0f, 2f, "Nachgleiten in Sekunden"),
             new ParamDef("Ablauf", 3f, 0f, 5f, "Countdown vor dem Anstoß nach einem Tor in Sekunden"),
             new ParamDef("Ablauf", 1.8f, 0f, 6f, "Pause nach einem Tor in Sekunden"),
+            new ParamDef("Korb", 0f, 0f, 1f, "Spielart: 0 = Tore, 1 = Körbe (ergibt sich aus der Mod)"),
+            new ParamDef("Korb", 2.9f, 1.5f, 6f, "Höhe des Rings über dem Boden"),
+            new ParamDef("Korb", 4.7f, 2.5f, 8f, "Abstand der Ringspitze von der Wand"),
+            new ParamDef("Korb", 0.15f, 0.05f, 0.5f, "Halbe Dicke des Rings"),
+            new ParamDef("Korb", 0.7f, 0f, 1f, "Abprallen am Ring (0 = klebt, 1 = verlustfrei)"),
+            new ParamDef("Korb", 1.5f, 0.8f, 2.5f, "Rundung des Netzes am Boden, über die ein rollender Ball hochspringt"),
+            new ParamDef("Ablauf", 0f, 0f, 15f, "Tempo, mit dem der Ball beim Anstoß hochschießt (0 = er bleibt liegen)"),
+            new ParamDef("Ablauf", 0f, 0f, 1f, "So lange sinkt der Ball nach einem Korb im Netz, bevor er explodiert"),
+            new ParamDef("Boost", 1f, 1f, 3f, "So viel schneller füllt sich der Boost beim Team mit weniger Spielern"),
         };
 
         readonly float[] _v = new float[(int)P.Count];
@@ -85,6 +96,21 @@ namespace Sideswipe.Core
         public Params() { for (int i = 0; i < _v.Length; i++) _v[i] = Defs[i].Default; }
 
         public float this[P p] { get => _v[(int)p]; set => _v[(int)p] = value; }
+
+        public bool Hoops => this[P.Mode] >= 0.5f;
+
+        /// <summary>Start values of the hoops mode, measured in the original (see the concept). Everything else is the same as in Autoball.</summary>
+        public static Params ForHoops()
+        {
+            var p = new Params();
+            p[P.Mode] = 1; p[P.ArenaWidth] = 26f; p[P.ArenaHeight] = 11.5f; p[P.BallRadius] = 0.7f;
+            p[P.KickoffSpeed] = 7f; p[P.SinkTime] = 0.3f; p[P.ShortTeamBoost] = 1.5f;
+            p[P.CameraMin] = 14f; p[P.CameraMax] = 27f;
+            return p;
+        }
+
+        /// <summary>Whether a value matters in this mode. Only those appear in its config file.</summary>
+        public static bool Used(P i, bool hoops) => i != P.Mode && (hoops ? i != P.GoalBottom && i != P.GoalHeight : i < P.Mode);
 
         public float GoalTop => this[P.GoalBottom] + this[P.GoalHeight];
 
@@ -98,6 +124,7 @@ namespace Sideswipe.Core
             }
 
             float h = this[P.ArenaHeight];
+            if (Hoops) SanitizeHoop(h);
             // The goal must let the ball through and still fit between the two corners.
             float minGoal = this[P.BallRadius] * 2.6f;
             this[P.CornerRadius] = Math.Min(this[P.CornerRadius], Math.Max(0f, (h - minGoal) / 2f));
@@ -107,6 +134,16 @@ namespace Sideswipe.Core
             this[P.CarHeight] = Math.Min(this[P.CarHeight], this[P.CarLength]);
             this[P.CameraMax] = Math.Max(this[P.CameraMax], this[P.CameraMin]);
             return this;
+        }
+
+        /// The ball must fit through the ring, below it and above it, and there must be some pitch left between the baskets.
+        void SanitizeHoop(float h)
+        {
+            float hw = this[P.ArenaWidth] / 2f;
+            float r = this[P.BallRadius] = Math.Min(this[P.BallRadius], Math.Min(hw, h) / 6f);
+            this[P.HoopDepth] = M.Clamp(this[P.HoopDepth], 3f * r, Math.Max(3f * r, hw - 2f * r - 1f));
+            this[P.RimHeight] = M.Clamp(this[P.RimHeight], 2f * r + 0.1f, h - 3f * r);
+            this[P.NetCurve] = M.Clamp(this[P.NetCurve], r + 0.05f, this[P.RimHeight]);
         }
 
         public float[] ToArray() => (float[])_v.Clone();

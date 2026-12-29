@@ -9,7 +9,7 @@ namespace Sideswipe
     {
         static readonly List<Object> Owned = new List<Object>();
         static readonly Dictionary<string, Material> Cache = new Dictionary<string, Material>();
-        static Shader _lit, _flat, _add, _blend, _cutout;
+        static Shader _lit, _flat, _add, _blend;
 
         /// <summary>Meshes and materials do not disappear together with their objects.</summary>
         public static T Keep<T>(T o) where T : Object { Owned.Add(o); return o; }
@@ -77,12 +77,6 @@ namespace Sideswipe
             var m = New(_blend, "blend" + tex.GetInstanceID()); m.mainTexture = tex; return m;
         }
 
-        public static Material Cutout(Texture tex)
-        {
-            if (_cutout == null) _cutout = Find("Unlit/Transparent Cutout", "Legacy Shaders/Transparent/Cutout/Diffuse", "Sprites/Default");
-            var m = New(_cutout, "cut" + tex.GetInstanceID()); m.mainTexture = tex; return m;
-        }
-
         // ------------------------------------------------------------ textures
 
         delegate Color Pixel(float u, float v);
@@ -96,7 +90,7 @@ namespace Sideswipe
             return t;
         }
 
-        static Texture2D _white, _atlas, _ball, _turf, _grid, _net, _fans, _soft, _panel;
+        static Texture2D _white, _atlas, _ball, _turf, _grid, _net, _fans, _soft, _panel, _wood, _seams, _leather, _patch;
         public static Texture2D White => _white != null ? _white : _white = Paint("weiss", 4, 4, (u, v) => Color.white, true, false);
 
         /// Bright in the middle (v = 0.5), fades out to both edges.
@@ -126,6 +120,35 @@ namespace Sideswipe
             float d = Mathf.Min(Mathf.Min(u, 1 - u), Mathf.Min(v, 1 - v));
             return new Color(1, 1, 1, Mathf.Clamp01(1.4f - d * 18));
         }, true);
+
+        /// Parquet: eight rows of boards, every board a little different.
+        public static Texture2D Wood => _wood != null ? _wood : _wood = Paint("parkett", 512, 256, (u, v) =>
+        {
+            int row = (int)(v * 8); float across = Mathf.Repeat(v * 8, 1), along = Mathf.Repeat(u * 2 + row * 0.37f, 2); int board = (int)along + 2 * row;
+            float shade = 0.92f + 0.16f * Mathf.Repeat(board * 0.618f, 1) + 0.1f * (Mathf.PerlinNoise(u * 24 + board * 7, across * 5 + board * 3) - 0.5f), end = Mathf.Repeat(along, 1);
+            if (across < 0.05f || end < 0.004f) shade *= 0.72f;
+            return new Color(shade, shade * 0.99f, shade * 0.97f);
+        }, true);
+
+        /// The dark skin of the ball in the hoops mode.
+        public static Texture2D Leather => _leather != null ? _leather : _leather = Paint("leder", 256, 128, (u, v) =>
+        {
+            float b = 0.85f + 0.3f * Mathf.PerlinNoise(u * 120, v * 60);
+            return new Color(0.24f, 0.235f, 0.24f) * b + new Color(0, 0, 0, 1);
+        }, true);
+
+        /// Its seams: two circles around the middle and a curve on each side. Drawn on their own, because they glow in the colour of a team.
+        public static Texture2D Seams => _seams != null ? _seams : _seams = Paint("naehte", 1024, 512, (u, v) =>
+        {
+            Vector3 d = OnSphere(u, v);
+            float side = Mathf.Abs(Vector3.Dot(d, new Vector3(Mathf.Abs(d.x) > 0 ? Mathf.Sign(d.x) : 1, 0, 0)) - 0.62f - 0.28f * d.y * d.y);
+            float seam = Mathf.Min(Mathf.Min(Mathf.Abs(d.y), Mathf.Abs(d.z)), side);
+            return new Color(1, 1, 1, Mathf.Clamp01((0.046f - seam) / 0.014f));
+        }, true);
+
+        /// Even in the middle, soft at all four edges.
+        public static Texture2D Patch => _patch != null ? _patch : _patch = Paint("fleck", 128, 64, (u, v) =>
+            new Color(1, 1, 1, Mathf.SmoothStep(0, 1, (0.5f - Mathf.Abs(u - 0.5f)) * 5) * Mathf.SmoothStep(0, 1, (0.5f - Mathf.Abs(v - 0.5f)) * 3)), false);
 
         /// Dark plates with joints.
         public static Texture2D Panel => _panel != null ? _panel : _panel = Paint("platten", 128, 128, (u, v) =>

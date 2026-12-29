@@ -4,8 +4,9 @@ BepInEx-Plugins für Pummel Party 1.14.1k. Jeder Mitspieler braucht dieselben Pl
 
 | Ordner | Plugin | Mod |
 |---|---|---|
-| `sideswipe-plugin/` | Autoball | `MCP_Sideswipe` |
+| `sideswipe-plugin/` | Autoball, ab 0.4.0 auch Autokorb | `MCP_Sideswipe`, `MCP_Hoops` |
 | `slapparty-plugin/` | Slap Party 2 | `MCP_Slap_Party_2` |
+| `dodgeball-plugin/` | TF2 Dodgeball | `MCP_Dodgeball` |
 
 Die Mods dazu baut das Repo `pummel-party-minigames`. Dort liegt dieses Repo als Ordner `plugins/`.
 
@@ -18,6 +19,9 @@ Online erkennt das Spiel eine Nachricht nur an ihrer Nummer, sie muss bei allen 
 | 0 bis 6 | das Spiel selbst (1.14.1k) |
 | 40 | Autoball ab 0.3.2 |
 | 41 | Slap Party ab 0.3.1 |
+| 42 | TF2 Dodgeball |
+| 43 | Blobby Volley |
+| 44 | HaxBall |
 
 Ein neues Plugin nimmt die nächste freie Nummer. Ältere Fassungen nahmen einfach den nächsten freien Platz und passen online nicht zu den neuen.
 
@@ -27,7 +31,8 @@ Git Bash, ändert nichts im Spielordner: `bash sideswipe-plugin/pruefen.sh`, `ba
 
 ## Versionen
 
-- Autoball: `v0.2.0`, `v0.2.1`, `v0.3.0`, `v0.3.1` (in diesen Tags liegt Autoball noch ganz oben im Repo), `v0.3.2`.
+- Autoball: `v0.2.0`, `v0.2.1`, `v0.3.0`, `v0.3.1` (in diesen Tags liegt Autoball noch ganz oben im Repo), `v0.3.2`, `v0.5.3` (erste Fassung mit Autokorb).
+- Weitere: `dodgeball-v0.1.3`, `blobvolley-v0.5.1`, `haxball-v0.1.3`.
 - Slap Party: `slapparty-v0.3.0`, `slapparty-v0.3.1`. Ältere Fassungen wurden nicht committet.
 
 Neue Version: `<Version>` in der `.csproj` des Plugins und den Stand in seiner README anpassen, `pruefen.sh`, committen, Tag setzen (`git tag -a v0.3.2` oder `git tag -a slapparty-v0.4.0`), neu bauen. Für Autoball danach `bash sideswipe-plugin/paket.sh`.

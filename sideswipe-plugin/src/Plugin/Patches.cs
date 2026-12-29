@@ -27,7 +27,7 @@ namespace Sideswipe
             try
             {
                 string name = Mod(__instance)?.GetModName();
-                if (Plugin.IsSideswipeMod(name)) __instance.gameObject.AddComponent<SideswipeGame>().Begin(__instance, name);
+                if (Plugin.IsOurMod(name, out bool hoops)) __instance.gameObject.AddComponent<SideswipeGame>().Begin(__instance, name, hoops);
             }
             catch (Exception e) { Plugin.Log.LogError("Sideswipe konnte nicht starten: " + e); }
         }

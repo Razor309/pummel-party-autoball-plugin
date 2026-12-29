@@ -104,6 +104,21 @@ namespace Sideswipe
                 });
         }
 
+        /// Balls of fire that turn into dark smoke.
+        public void Fire(Vector3 at, float size)
+        {
+            for (int i = 0; i < 70; i++)
+            {
+                bool hot = i < 20; Vector2 d = Random.insideUnitCircle;
+                Color a = hot ? Color.Lerp(new Color(1f, 0.95f, 0.75f), new Color(1f, 0.6f, 0.15f), Random.value) : new Color(0.55f, 0.18f, 0.05f), b = hot ? new Color(0.9f, 0.3f, 0.05f) : new Color(0.13f, 0.055f, 0.04f);
+                Add(_cover, new Bit
+                {
+                    Pos = at + (Vector3)(d * size * 0.22f) + Vector3.back * (hot ? 0.3f : 0), Vel = (Vector3)(d * size * (hot ? Random.Range(0.8f, 2.2f) : Random.Range(0.3f, 1.15f))) + Vector3.up * size * 0.2f, Life = hot ? Random.Range(0.3f, 0.6f) : Random.Range(1.1f, 2f),
+                    From = size * 0.2f, To = size * (hot ? Random.Range(0.35f, 0.6f) : Random.Range(0.26f, 0.4f)), Drag = 3.5f, Fall = -0.8f, Turn = Random.value * 6, Spin = Random.Range(-1.2f, 1.2f), A = a, B = Fade(b), Tile = Tile.Smoke
+                });
+            }
+        }
+
         public void Confetti(Vector3 at, Color team, int count)
         {
             for (int i = 0; i < count; i++)
@@ -193,6 +208,11 @@ namespace Sideswipe
             Play("Tor", 1f, 1, 0.08f, 1.4f, t =>
                 Noise() * 0.5f * Mathf.Exp(-5f * t) + 0.7f * Sin(70f * t - 18f * t * t) * Mathf.Exp(-3f * t)
                 + 0.22f * (Sin(523f * t) + Sin(659f * t) + Sin(784f * t)) * Mathf.Clamp01((t - 0.15f) * 8f) * Mathf.Exp(-2.2f * t));
+            Cheer();
+        }
+
+        static void Cheer()
+        {
             float low = 0, band = 0;                       // cheering: noise with only its middle frequencies left
             Play("Jubel", 0.45f, 1, 0.08f, 2.4f, t =>
             {
@@ -200,6 +220,42 @@ namespace Sideswipe
                 return (low - band) * 1.6f * Mathf.Clamp01(t * 5) * Mathf.Clamp01((2.4f - t) * 0.8f) * (0.8f + 0.2f * Sin(5.3f * t));
             });
         }
+
+        // ---- hoops
+
+        /// One beat per second of the countdown, the last one is louder and higher.
+        public static void Tick(bool go) => Play(go ? "Los" : "Zaehler", go ? 0.8f : 0.55f, 1, 0.08f, go ? 0.7f : 0.35f, t =>
+            0.6f * Sin(92f * t - 30f * t * t) * Mathf.Exp(-11f * t) + (go ? 0.3f : 0.2f) * (Sin((go ? 880f : 587f) * t) + 0.4f * Sin((go ? 1760f : 1174f) * t)) * Mathf.Exp((go ? -5f : -12f) * t));
+
+        /// Ball against the ring: struck metal, its overtones do not fit together.
+        public static void Rim(float force) => Play("Ring", 0.35f + 0.55f * force, 0.95f + 0.1f * force, 0.08f, 0.8f, t =>
+            0.4f * Sin(293f * t) * Mathf.Exp(-6f * t) + 0.28f * Sin(811f * t) * Mathf.Exp(-9f * t) + 0.16f * Sin(1583f * t) * Mathf.Exp(-14f * t) + Noise() * 0.25f * Mathf.Exp(-120f * t));
+
+        /// Ball against the backboard: a dull knock with a short rattle.
+        public static void Backboard(float force) => Play("Brett", 0.3f + 0.6f * force, 1, 0.08f, 0.3f, t =>
+            0.7f * Sin(185f * t - 90f * t * t) * Mathf.Exp(-22f * t) + 0.22f * Sin(472f * t) * Mathf.Exp(-30f * t) + Noise() * 0.12f * Mathf.Exp(-18f * t) * (0.5f + 0.5f * Sin(41f * t)));
+
+        /// Ball through the net.
+        public static void Swish()
+        {
+            float low = 0, band = 0;
+            Play("Netz", 0.75f, 1, 0.08f, 0.4f, t =>
+            {
+                low += 0.5f * (Noise() - low); band += 0.12f * (low - band);
+                return (low - band) * 1.5f * Mathf.Clamp01(t * 40) * Mathf.Exp(-9f * t);
+            });
+        }
+
+        /// Bang, then the horn of the hall and the cheering.
+        public static void Basket()
+        {
+            Play("Korb", 1f, 1, 0.08f, 1.1f, t => Noise() * 0.55f * Mathf.Exp(-6f * t) + 0.8f * Sin(64f * t - 14f * t * t) * Mathf.Exp(-3.5f * t));
+            float Reed(float f, float t) { float x = Mathf.Repeat(f * t, 1); return (x < 0.5f ? 4 * x - 1 : 3 - 4 * x) + 0.35f * Sin(3 * f * t) + 0.2f * Sin(5 * f * t); }
+            Play("Hupe", 0.5f, 1, 0.08f, 1.5f, t => 0.2f * (Reed(208f, t) + Reed(311f * (1 + 0.002f * Sin(5f * t)), t) + 0.8f * Reed(415f, t)) * Mathf.Clamp01((t - 0.12f) * 14f) * Mathf.Clamp01((1.5f - t) * 5f));
+            Cheer();
+        }
+
+        public static void Save() => Play("Gehalten", 0.5f, 1, 0.3f, 0.45f, t => 0.3f * (Sin(440f * t) + Sin(t < 0.1f ? 554f * t : 740f * t)) * Mathf.Exp(-6f * t));
 
         public static void Kickoff() => Play("Anstoss", 0.5f, 1, 0.08f, 0.45f, t => 0.35f * Sin(2100f * t + 3f * Sin(38f * t)) * Mathf.Clamp01(t * 60f) * Mathf.Clamp01((0.45f - t) * 12f));
     }

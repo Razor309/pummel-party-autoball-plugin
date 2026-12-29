@@ -13,14 +13,15 @@ namespace Sideswipe
         readonly TextMeshPro _front, _shadow;
         string _text;
 
-        public HudText(Transform parent, string name, Vector3 pos, float size)
+        /// <param name="order">drawing order of the shadow, the text itself is one higher. The scenery is far below 0, effects are 1 and 2</param>
+        public HudText(Transform parent, string name, Vector3 pos, float size, int order = 10)
         {
             var root = Visuals.Group(parent, name);
             root.localPosition = pos;
             _shadow = Make(root, new Vector3(0.007f * size, -0.007f * size, 0.002f * size), size);
             _front = Make(root, Vector3.zero, size);
-            _shadow.sortingOrder = 10;
-            _front.sortingOrder = 11;             // both are transparent, so the order decides
+            _shadow.sortingOrder = order;
+            _front.sortingOrder = order + 1;                    // both are transparent, so the order decides
             _text = "";
         }
 
@@ -100,7 +101,10 @@ namespace Sideswipe
         readonly HudText _left, _right, _time, _message, _missing, _pop;
         string _text = ""; Color _color; float _start, _until, _popStart = -9, _bumpLeft = -9, _bumpRight = -9; int _a, _b; Vector3 _popAt;
 
-        public Hud(Camera cam, Transform world)
+        readonly Transform _veil; readonly Material _veilLook;
+
+        /// <param name="veil">dark patch behind the messages, so that they can be read in front of a white explosion</param>
+        public Hud(Camera cam, Transform world, bool veil = false)
         {
             _root = Visuals.Group(cam.transform, "Autoball-Anzeige");
             var m = new Model();
@@ -113,6 +117,11 @@ namespace Sideswipe
             _time = new HudText(_root, "Zeit", new Vector3(0, 0.447f, 0), 0.4f);
             _message = new HudText(_root, "Meldung", new Vector3(0, 0.17f, 0), 1.05f); _missing = new HudText(_root, "Fehlendes Plugin", new Vector3(0, 0.36f, 0), 0.28f);
             var a = new Model(); a.Front(Art.Blend(Art.Atlas), -0.035f, -0.035f, 0.035f, 0.035f, 0, 0.754f, 0.504f, 0.996f, 0.996f); _arrow = a.Build(_root, "Pfeil zum Ball");
+            if (veil)
+            {
+                _veilLook = Art.Keep(new Material(Art.Blend(Art.Patch))); var d = new Model(); d.Front(_veilLook, -0.5f, -0.5f, 0.5f, 0.5f, 0.01f);
+                _veil = d.Build(_message.Root.transform, "Abdunklung"); _veil.GetComponent<Renderer>().sortingOrder = 9;
+            }
             _popRoot = Visuals.Group(world, "Schriftzug"); _pop = new HudText(_popRoot, "Schuss", Vector3.zero, 7);
         }
 
@@ -133,6 +142,12 @@ namespace Sideswipe
             int s = Mathf.Max(0, Mathf.CeilToInt(seconds)); _time.Set($"{s / 60}:{s % 60:00}", s <= 10 && s > 0 && Mathf.Sin(now * 10) > 0 ? new Color(1f, 0.35f, 0.25f) : Color.white);
             float left = _until - now; _message.Root.SetActive(left > 0);
             if (left > 0) { _message.Set(_text, Visuals.A(_color, Mathf.Clamp01(left * 4))); _message.Root.transform.localScale = Vector3.one * PopScale(now - _start); }
+            if (left > 0 && _veil != null)
+            {
+                int longest = 0; foreach (string line in _text.Split('\n')) longest = Mathf.Max(longest, line.StartsWith("<") ? 0 : line.Length);
+                _veil.gameObject.SetActive(longest > 5);        // not for the countdown
+                _veil.localScale = new Vector3(0.25f + longest * 0.058f, 0.36f, 1); _veilLook.color = new Color(0, 0, 0, 0.6f * Mathf.Clamp01(left * 4));
+            }
             _missing.Set(missing, Color.yellow);
 
             float age = now - _popStart; _popRoot.gameObject.SetActive(age < 0.9f);
@@ -162,7 +177,10 @@ namespace Sideswipe
     {
         const float Fov = 28;
         Vector2 _at; float _width = -1, _shake;
+        Vector2 _look; float _lookUntil = -9;
         public float Width => _width;
+        /// Turns a little towards this place for a moment and goes closer.
+        public void LookAt(Vector2 at, float seconds) { _look = at; _lookUntil = Time.time + seconds; }
         public void Shake(float strength) { _shake = Mathf.Max(_shake, strength); }
 
         public void Update(Camera cam, Params p, List<Vector2> cars, Vector2 ball, float dt)
@@ -170,9 +188,14 @@ namespace Sideswipe
             float hw = p[P.ArenaWidth] / 2, h = p[P.ArenaHeight], gd = p[P.BallRadius] * 2 + 0.5f, aspect = cam.aspect;
             Vector2 min = ball, max = ball;
             foreach (var c in cars) { min = Vector2.Min(min, c); max = Vector2.Max(max, c); }
+            if (p.Hoops && ball.y > p[P.RimHeight] && Mathf.Abs(ball.x) > Hoop.Tip(p) - 2) { var rim = new Vector2(Mathf.Sign(ball.x) * Hoop.Tip(p), p[P.RimHeight]); min = Vector2.Min(min, rim); max = Vector2.Max(max, rim); }      // ball above the ring: the ring stays visible
             float want = Mathf.Max(max.x - min.x + 2 * p[P.CameraMarginX], (max.y - min.y + 2 * p[P.CameraMarginY]) * aspect);
+            const float Cards = 0.18f;                  // hoops: this part of the picture stays below the floor, the game shows its score cards there
+            const float Board = 0.1f;                   // and this part at the top belongs to our own score board
+            if (p.Hoops) want = Mathf.Max(want, (max.y + p[P.BallRadius] + 0.2f) / (1 - Cards - Board) * aspect);
             float width = Mathf.Clamp(want, p[P.CameraMin], p[P.CameraMax]), high = width / aspect;
             Vector2 mid = (min + max) / 2;
+            if (Time.time < _lookUntil) { width = Mathf.Max(p[P.CameraMin], width * 0.85f); high = width / aspect; mid = Vector2.Lerp(mid, _look, 0.6f); }
             if (want > width && cars.Count == 1)       // not everything fits: the own car stays in the picture
             {
                 Vector2 room = new Vector2(Mathf.Max(0.5f, width / 2 - 3f), Mathf.Max(0.5f, high / 2 - 1.8f));
@@ -180,8 +203,10 @@ namespace Sideswipe
             }
             float side = Mathf.Max(0, hw + gd + 1f - width / 2), low = -0.16f * high + high / 2, top = h + 0.12f * high - high / 2;   // below: room for the game's score panel
             mid.x = Mathf.Clamp(mid.x, -side, side); mid.y = low > top ? (low + top) / 2 : Mathf.Clamp(mid.y, low, top);
+            if (p.Hoops) mid.y = (0.5f - Cards) * high;
 
             float glide = _width < 0 || p[P.CameraGlide] < 0.01f ? 1 : 1 - Mathf.Exp(-dt / p[P.CameraGlide]);
+            if (p.Hoops && width > _width && glide < 1) glide = 1 - Mathf.Exp(-dt * 3 / p[P.CameraGlide]);     // opens quickly, so that a rising ball does not get behind the score board
             _at = Vector2.Lerp(_at, mid, glide); _width = Mathf.Lerp(_width < 0 ? width : _width, width, glide);
             // A fast ball outruns the gliding camera, so ball and car are kept inside the picture. The car comes last and wins.
             float wide = _width, tall = _width / aspect;
@@ -189,7 +214,7 @@ namespace Sideswipe
             {
                 float rx = Mathf.Max(0.5f, wide / 2 - 1.6f);
                 _at.x = Mathf.Clamp(_at.x, q.x - rx, q.x + rx);
-                _at.y = Mathf.Clamp(_at.y, q.y - Mathf.Max(0.4f, tall * 0.36f), q.y + Mathf.Max(0.4f, tall * 0.29f));      // more room below for the game's score panel
+                _at.y = Mathf.Clamp(_at.y, q.y - Mathf.Max(0.4f, tall * (p.Hoops ? 0.43f : 0.36f)), q.y + Mathf.Max(0.4f, tall * 0.29f));      // more room below for the game's score panel
             }
             Keep(ball);
             if (cars.Count == 1) Keep(cars[0]);

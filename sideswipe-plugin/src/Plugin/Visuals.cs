@@ -23,14 +23,13 @@ namespace Sideswipe
     }
 
     /// <summary>Pitch, goals, stands, spectators and floodlights. Only the picture, collisions are computed in the core.</summary>
-    sealed class Stadium
+    sealed class Stadium : IScenery
     {
         const float D = 1.6f;                   // half depth of the pitch
-        readonly List<Transform> _fans = new List<Transform>();
-        readonly Material[] _fanLook = new Material[4];
+        readonly Crowd _crowd = new Crowd();
         readonly Renderer[] _goalGlow = new Renderer[2];
         readonly Material[] _goalLight = new Material[2];
-        float _cheer, _goalFlash;
+        float _goalFlash;
         int _goalSide;
 
         public Stadium(Transform root, Params p)
@@ -110,7 +109,7 @@ namespace Sideswipe
             m.Build(root, "Spielfeld"); neon.Build(root, "Leuchtlinien");
         }
 
-        static void Light(Transform root, Vector3 direction, float strength, Color color)
+        public static void Light(Transform root, Vector3 direction, float strength, Color color)
         {
             var l = Visuals.Group(root, "Licht").gameObject.AddComponent<Light>();
             l.type = LightType.Directional;
@@ -151,21 +150,22 @@ namespace Sideswipe
         {
             var m = new Model(); var step = Art.Lit(new Color(0.12f, 0.13f, 0.2f), 0.1f); var random = new System.Random(5);
             float wide = hw + gd + 12, z = D + 3.2f; const int rows = 10;
-            var fans = new Model[4]; for (int i = 0; i < 4; i++) { fans[i] = new Model(); _fanLook[i] = Art.Keep(new Material(Art.Cutout(Art.Fans))); _fanLook[i].mainTextureScale = new Vector2(1, 0.5f); }
+           
             m.Quad(Art.Lit(new Color(0.1f, 0.25f, 0.14f), 0.05f), new Vector3(-wide, -0.05f, D), new Vector3(wide, -0.05f, D), new Vector3(wide, -0.05f, z), new Vector3(-wide, -0.05f, z), Vector3.up);
             for (int row = 0; row < rows; row++)
             {
                 float y = 0.9f + row * 0.85f, at = z + row * 1.3f;
                 m.Front(step, -wide, y - 1.6f, wide, y, at); m.Quad(step, new Vector3(-wide, y, at), new Vector3(wide, y, at), new Vector3(wide, y, at + 1.3f), new Vector3(-wide, y, at + 1.3f), Vector3.up);
+                _crowd.Row(at + 0.35f);
                 for (float x = -wide + 0.5f * (row % 2); x < wide; x += 0.92f)
                 {
                     if (random.NextDouble() < 0.08) continue;                       // a few empty seats
                     int team = random.NextDouble() < 0.8 ? (x < 0 ? 0 : 1) : random.Next(2), who = team * 4 + random.Next(4);
                     float px = x + (float)random.NextDouble() * 0.25f, size = 1.15f + (float)random.NextDouble() * 0.2f;
-                    fans[random.Next(4)].Front(_fanLook[fans.Length - 1], px - size * 0.42f, y - 0.1f, px + size * 0.42f, y - 0.1f + size, at + 0.35f, who / 8f + 0.002f, 0, (who + 1) / 8f - 0.002f, 1);
+                    _crowd.Add(who, random.Next(4), px, y - 0.1f, size, at + 0.35f);
                 }
             }
-            for (int i = 0; i < 4; i++) { var t = fans[i].Build(root, "Fans"); t.GetComponent<Renderer>().sharedMaterial = _fanLook[i]; _fans.Add(t); }
+            _crowd.Build(root);
 
             // Advertising boards in front of the stands
             var dark = Art.Flat(new Color(0.02f, 0.025f, 0.05f));
@@ -191,19 +191,13 @@ namespace Sideswipe
             m.Build(root, "Tribüne");
         }
 
-        public void Goal(int side) { _cheer = 1; _goalFlash = 1; _goalSide = side; }
+        public void Goal(int side) { _crowd.Cheer(); _goalFlash = 1; _goalSide = side; }
 
         /// <param name="near">0..1 per goal: how close the ball is</param>
         public void Update(float dt, float nearLeft, float nearRight)
         {
-            _cheer = Mathf.Max(0, _cheer - dt / 3.5f); _goalFlash = Mathf.Max(0, _goalFlash - dt / 1.6f);
+            _crowd.Update(dt); _goalFlash = Mathf.Max(0, _goalFlash - dt / 1.6f);
             float t = Time.time;
-            for (int i = 0; i < _fans.Count; i++)
-            {
-                bool up = _cheer > 0.05f && Mathf.Sin(t * 9 + i * 1.7f) > -0.3f;
-                _fanLook[i].mainTextureOffset = new Vector2(0, up ? 0.5f : 0);
-                _fans[i].localPosition = new Vector3(0, _cheer > 0 ? Mathf.Abs(Mathf.Sin(t * 8 + i * 1.7f)) * 0.42f * Mathf.Min(1, _cheer * 3) : Mathf.Sin(t * 2.1f + i * 1.6f) * 0.035f, 0);
-            }
             for (int i = 0; i < 2; i++)
             {
                 float near = i == 0 ? nearLeft : nearRight, flash = i == _goalSide ? _goalFlash * (0.5f + 0.5f * Mathf.Sin(t * 26)) : 0;
@@ -224,25 +218,45 @@ namespace Sideswipe
             m.Quad(_m, new Vector3(-0.5f, 0, -0.5f), new Vector3(0.5f, 0, -0.5f), new Vector3(0.5f, 0, 0.5f), new Vector3(-0.5f, 0, 0.5f), Vector3.up, u + 0.004f, v + 0.004f, u + 0.246f, v + 0.496f, c);
             _t = m.Build(root, "Schatten");
         }
-        public void Set(bool on, float x, float width, float depth) { if (_t.gameObject.activeSelf != on) _t.gameObject.SetActive(on); _t.localPosition = new Vector3(x, 0.015f, 0); _t.localScale = new Vector3(width, 1, depth); }
+        public void Set(bool on, float x, float width, float depth, float y = 0.015f) { if (_t.gameObject.activeSelf != on) _t.gameObject.SetActive(on); _t.localPosition = new Vector3(x, y, 0); _t.localScale = new Vector3(width, 1, depth); }
         public void Destroy() { if (_t != null) Object.Destroy(_t.gameObject); }
     }
 
     sealed class BallView
     {
-        readonly Transform _t, _halo; readonly TrailRenderer _trail; readonly Material _haloLook; readonly Shadow _shadow, _mark; readonly Params _p;
-        Color _shot, _shot2; float _shine;
+        readonly Transform _t, _halo, _edge; readonly TrailRenderer _trail; readonly Material _haloLook; readonly Shadow _shadow, _mark, _above; readonly Params _p;
+        readonly Renderer _skin; readonly GameObject _pale; readonly Material _paleLook;
+        readonly Material _seams, _rimLook;                       // hoops only: the seams glow in the colour of the team that touched the ball last
+        static readonly Color Calm = new Color(0.55f, 0.8f, 1f);
+        Color _shot, _shot2, _own = Calm, _ownWant = Calm; float _shine, _white;
 
         public BallView(Transform root, Params p)
         {
             _p = p; float r = p[P.BallRadius];
-            var m = new Model(); m.Sphere(Art.Lit(Color.white, 0.55f, 0, Art.BallSkin), r, 40, 24);
-            _t = m.Build(root, "Ball");
+            var m = new Model(); m.Sphere(p.Hoops ? Art.Lit(Color.white, 0.45f, 0, Art.Leather) : Art.Lit(Color.white, 0.55f, 0, Art.BallSkin), r, 40, 24);
+            _t = m.Build(root, "Ball"); _skin = _t.GetComponent<Renderer>();
+            // While it sinks through the net the ball is white and lets the light through
+            var w = new Model(); _paleLook = Art.Keep(new Material(Art.Blend(Art.White))); w.Sphere(_paleLook, r * 1.01f, 40, 24);
+            _pale = w.Build(_t, "Weiss").gameObject; _pale.SetActive(false);
+            if (p.Hoops)
+            {
+                _seams = Art.Keep(new Material(Art.Blend(Art.Seams)));
+                var s = new Model(); s.Sphere(_seams, r * 1.012f, 40, 24); s.Build(_t, "Naehte").GetComponent<Renderer>().sortingOrder = 1;
+                // A shining edge, so that the dark ball stands out from the dark stands
+                var e = new Model(); _rimLook = Art.Keep(new Material(Art.Add(Art.Atlas))); float half = r * 1.04f / 0.82f;
+                e.Front(_rimLook, -half, -half, half, half, 0, 0.254f, 0.008f, 0.496f, 0.492f); _edge = e.Build(root, "Rand");
+                _above = new Shadow(root, MarkGreen, Tile.Ring); Touched(-1); _own = _ownWant;
+            }
             var g = new Model(); _haloLook = Art.Keep(new Material(Art.Add(Art.Atlas)));
             g.Front(_haloLook, -r * 2.4f, -r * 2.4f, r * 2.4f, r * 2.4f, 0, 0.004f, 0.008f, 0.246f, 0.49f); _halo = g.Build(root, "Schein");
             _trail = MakeTrail(_t, r * 1.5f, 0.4f);
-            _shadow = new Shadow(root, new Color(0, 0, 0, 0.75f), Tile.Glow); _mark = new Shadow(root, new Color(0.7f, 0.9f, 1f, 0.55f), Tile.Ring);
+            _shadow = new Shadow(root, new Color(0, 0, 0, 0.75f), Tile.Glow); _mark = new Shadow(root, p.Hoops ? MarkGreen : new Color(0.7f, 0.9f, 1f, 0.55f), Tile.Ring);
         }
+
+        static readonly Color MarkGreen = new Color(0.25f, 1f, 0.45f, 0.8f);
+
+        /// <param name="team">-1 = nobody yet</param>
+        public void Touched(int team) { _ownWant = _seams == null ? Calm : team < 0 ? Color.white : Color.Lerp(Visuals.TeamColor[team], Color.white, 0.3f); }
 
         public static TrailRenderer MakeTrail(Transform on, float width, float time)
         {
@@ -263,10 +277,12 @@ namespace Sideswipe
 
         /// The red shot of the original shines blue and pink, the others in the colour of their name.
         public void Shine(Shot s) { _shot = Visuals.ShotColor(s); _shot2 = s == Shot.Red ? new Color(0.15f, 0.55f, 1f) : _shot; _shine = 0.6f; }
-        public void Clear() { _trail.Clear(); _shine = 0; }
+        public void Clear() { _trail.Clear(); _shine = 0; _white = 0; Touched(-1); }
 
-        public void Update(bool visible, Vec pos, Vec vel, float dt)
+        public void Update(bool visible, bool sinking, Vec pos, Vec vel, float dt)
         {
+            _white = sinking ? Mathf.Min(1, _white + dt / 0.08f) : 0;
+            _skin.enabled = _white < 1; _pale.SetActive(_white > 0); _paleLook.color = new Color(1, 1, 1, 0.6f * _white);      // front and back together 84 %
             bool fresh = visible && !_t.gameObject.activeSelf;
             _t.gameObject.SetActive(visible); _halo.gameObject.SetActive(visible);
             float r = _p[P.BallRadius], speed = vel.Length, fast = Mathf.InverseLerp(5f, 20f, speed), shine = Mathf.Clamp01(_shine * 3);
@@ -274,12 +290,15 @@ namespace Sideswipe
             _t.localPosition = Visuals.V(pos); _halo.localPosition = Visuals.V(pos, 0.3f);
             if (fresh) _trail.Clear();
             if (visible) _t.Rotate(new Vector3(vel.Y * 6 * dt, 25f * dt, -vel.X / r * Mathf.Rad2Deg * dt), Space.World);
-            Color calm = new Color(0.55f, 0.8f, 1f), a = Color.Lerp(calm, _shot, shine), b = Color.Lerp(calm, _shot2, shine);
+            _own = Color.Lerp(_own, _ownWant, 1 - Mathf.Exp(-dt * 14)); if (_seams != null) _seams.color = Color.Lerp(_own, Color.white, _white);
+            Color a = Color.Lerp(_own, _shot, shine), b = Color.Lerp(_own, _shot2, shine);
             Colour(_trail, a, b, Mathf.Max(0.55f * fast, shine)); _trail.time = 0.18f + 0.25f * fast + 0.2f * shine;
-            Art.Tint(_haloLook, Visuals.A(a, 0.12f + 0.16f * fast + 0.6f * shine));
+            Art.Tint(_haloLook, Visuals.A(a, (_seams != null ? 0.3f : 0.12f) + 0.16f * fast + 0.6f * shine));
+            if (_edge != null) { _edge.gameObject.SetActive(visible); _edge.localPosition = Visuals.V(pos, 0.25f); Art.Tint(_rimLook, Visuals.A(Color.Lerp(_own, Color.white, 0.25f), 0.9f)); }
             _halo.localScale = Vector3.one * (1 + 0.5f * shine);
             float height = Mathf.Clamp01((pos.Y - r) / 9f);
             _shadow.Set(visible, pos.X, r * Mathf.Lerp(3f, 1.4f, height), Mathf.Lerp(2f, 1f, height)); _mark.Set(visible && pos.Y > r * 1.6f, pos.X, r * 2.4f, 1.5f);
+            float room = _p[P.ArenaHeight] - pos.Y; _above?.Set(visible && room < 4.5f && room > r * 1.2f, pos.X, r * 2.4f, 1.5f, _p[P.ArenaHeight] - 0.05f);
         }
     }
 

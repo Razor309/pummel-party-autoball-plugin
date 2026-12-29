@@ -12,7 +12,8 @@ static class Tests
 
     static void Check(bool ok, string what) { if (!ok) { _failed++; Console.WriteLine("    FEHLER: " + what); } }
 
-    static int Main()
+    /// <param name="args">"nur=Text" runs only tests with this text in the name, "ohne=Text" all others</param>
+    static int Main(string[] args)
     {
         var tests = new (string, Action)[]
         {
@@ -45,16 +46,33 @@ static class Tests
             ("Nachrichten: hin und zurueck gleich", WireRoundTrip),
             ("Nachrichten: Muell wird verworfen", WireGarbage),
             ("Netz: Mitspieler sieht den Ball nah am Host (80 ms, 5 % Verlust)", NetworkFollow),
+            ("Korb: Zufallswerte ergeben immer eine spielbare Halle", HoopFuzz),
+            ("Korb: Hochball zum Anstoss wie im Original gemessen", HoopKickoff),
+            ("Korb: von aussen und unten nie (100.000 Schuesse)", HoopFromOutside),
+            ("Korb: von oben durch den Ring immer (100.000 Baelle)", HoopFromAbove),
+            ("Korb: kein Auto drueckt den Ball durch das Netz", HoopPushed),
+            ("Korb: der Ball bleibt nirgends haengen", HoopNoRest),
+            ("Korb: Ring, Netz und Brett prallen ab", HoopBounces),
+            ("Korb: Punkt, Sinken, Explosion, Pause, Anstoss", HoopFlow),
+            ("Korb: Bots, 800 Partien 2 gegen 2 und je 80 mit 1, 4 und 2 gegen 1", HoopBots),
+            ("Korb: Bots kommen mit jeder Einstellung zurecht", HoopBotsFuzz),
+            ("Korb: abgefaelschter Schuss bleibt beim Schuetzen", HoopDeflected),
+            ("Korb: gehalten zaehlt nur fuer den Verteidiger und nur einmal", HoopSave),
+            ("Korb: Mitspieler sieht den Ball nah am Host, kein Korb verschwindet", HoopNetwork),
+            ("Korb: kleineres Team laedt schneller", HoopRefill),
             ("Netz: eigener Treffer wirkt sofort, spaeter Einigung", NetworkOwnHit),
             ("Netz: Schuss eines Mitspielers kommt beim Host an (80 ms, 5 % Verlust)", NetworkShot),
         };
+        int ran = 0;
         foreach (var (name, run) in tests)
         {
+            if (args.Length > 0 && name.Contains(args[0].Substring(args[0].IndexOf('=') + 1)) != args[0].StartsWith("nur=")) continue;
+            ran++;
             int before = _failed;
             try { run(); } catch (Exception e) { _failed++; Console.WriteLine("    AUSNAHME: " + e); }
             Console.WriteLine((_failed == before ? "ok      " : "FEHLER  ") + name);
         }
-        Console.WriteLine(_failed == 0 ? $"\nAlle {tests.Length} Tests bestanden." : $"\n{_failed} Pruefungen fehlgeschlagen.");
+        Console.WriteLine(_failed == 0 ? $"\nAlle {ran} Tests bestanden." : $"\n{_failed} Pruefungen fehlgeschlagen.");
         return _failed == 0 ? 0 : 1;
     }
 
@@ -139,18 +157,18 @@ static class Tests
 
     /// Host and one other machine with delay, jitter and loss. now = distance to the host ball at the same
     /// moment (contains the delay itself), late = distance to where the host ball was when the message was sent.
-    static (List<float> now, List<float> late) Network(float delay, float jitter, double loss, float seconds, int seed)
+    static (List<float> now, List<float> late) Network(float delay, float jitter, double loss, float seconds, int seed, Params p = null)
     {
-        var p = new Params(); var r = new Random(seed); var m = new Match(p); var remote = new RemoteBall();
+        p = p ?? new Params(); var r = new Random(seed); var m = new Match(p); var remote = new RemoteBall();
         var queue = new List<(float at, Snapshot s)>(); var now = new List<float>(); var late = new List<float>();
         var history = new List<(Phase phase, Vec pos)>(); int back = (int)Math.Round((delay + jitter / 2) * 60); ushort seq = 65500; float next = 0;
-        var cars = new[] { CarSim.Spawn(p, 0, 0), CarSim.Spawn(p, 1, 0) };
+        var cars = new[] { CarSim.Spawn(p, 0, 0), CarSim.Spawn(p, 1, 0) }; var bot = new HoopBot();
         for (float t = 0; t < seconds; t += 1f / 60f)
         {
-            var bodies = new List<CarBody>();
+            var bodies = new List<CarBody>(); var seen = cars.Select((c, i) => Body(c, i)).ToList();
             for (int i = 0; i < 2; i++)
             {
-                if (m.Phase == Phase.Play) CarSim.Step(p, ref cars[i], Bot.Think(p, cars[i], i, m.Ball), 1f / 60f);
+                if (m.Phase == Phase.Play) CarSim.Step(p, ref cars[i], p.Hoops ? bot.Think(p, cars[i], i, i, m.Ball, seen) : Bot.Think(p, cars[i], i, m.Ball), 1f / 60f);
                 bodies.Add(new CarBody { Id = i, Team = i, Pos = cars[i].Pos, Vel = cars[i].Vel, Angle = cars[i].Angle, Roll = cars[i].Roll });
             }
             if (m.Update(bodies, 1f / 60f, true) == MatchEvent.Kickoff) for (int i = 0; i < 2; i++) cars[i] = CarSim.Spawn(p, i, 0);
@@ -183,6 +201,293 @@ static class Tests
             Console.WriteLine($"    {delay * 1000,2:0} ms: zeitgleich zum Host {At(now, .5):0.00} (95 %: {At(now, .95):0.00}), ohne die Laufzeit {At(late, .5):0.00} (95 %: {At(late, .95):0.00}); Ball ist 1,3 breit");
             Check(At(late, .5) < 0.5f && At(late, .95) < 2f, "Ball laeuft auseinander");
         }
+    }
+
+    // ---------------------------------------------------------------- hoops
+
+    static void HoopFuzz()
+    {
+        var d = Params.ForHoops(); Check(Params.ForHoops().Sanitize().SameAs(d), "Startwerte sollten unveraendert gueltig sein");
+        Check(!new Params().Hoops && d.Hoops, "Spielart falsch");
+        var r = new Random(3);
+        for (int i = 0; i < 5000 && _failed < 5; i++)
+        {
+            var v = new float[(int)P.Count];
+            for (int k = 0; k < v.Length; k++) v[k] = (float)(r.NextDouble() * (i % 2 == 0 ? 300 : 30) - (i % 2 == 0 ? 100 : 5));
+            v[(int)P.Mode] = 1; var p = Params.FromArray(v); float rad = p[P.BallRadius];
+            Check(p[P.HoopDepth] > 2.9f * rad && Hoop.Tip(p) > 1.9f * rad, $"Ring {p[P.HoopDepth]} oder Mitte {Hoop.Tip(p)} zu eng fuer Radius {rad}");
+            Check(p[P.RimHeight] > 2 * rad && p[P.RimHeight] < p[P.ArenaHeight] - 2.9f * rad, "Ring zu tief oder zu hoch");
+            Check(p[P.NetCurve] > rad && p[P.NetCurve] <= p[P.RimHeight] + 1e-4f, "Netz falsch gerundet");
+            Check(Params.FromArray(p.ToArray()).ToArray().Zip(p.ToArray(), (a, b) => Math.Abs(a - b)).Max() < 1e-4f, "Sanitize ist nicht stabil");
+        }
+    }
+
+    static void HoopKickoff()
+    {
+        var p = Params.ForHoops(); var m = new Match(p); float D = 2 * p[P.BallRadius];
+        m.Update(NoCars, Dt, true); float t = 0, top = 0, when = 0;
+        while (t < 2.5f) { m.Update(NoCars, Dt, true); t += Dt; if (m.Ball.Pos.Y > top) { top = m.Ball.Pos.Y; when = t; } }
+        top = (top - p[P.BallRadius]) / D;
+        Console.WriteLine($"    steigt {top:0.00} D in {when:0.00} s, im Original 3,3 bis 3,5 D in etwa 1,3 s");
+        Check(Math.Abs(top * D - 4.8f) < 0.3f && Math.Abs(when - 1.4f) < 0.1f && Math.Abs(m.Ball.Pos.X) < 1e-4f, "Hochball falsch");
+    }
+
+    /// Flies until a basket, or until the time is over.
+    static int Fly(Params p, ref BallState b, float seconds, Action<BallState> each = null)
+    {
+        for (float t = 0; t < seconds; t += Dt)
+        {
+            BallSim.Step(p, ref b, NoCars, Dt); each?.Invoke(b);
+            int s = BallSim.GoalSide(p, b); if (s != 0) return s;
+        }
+        return 0;
+    }
+
+    /// The ball stays below the ring: hard shots against net and ring, none of them may count.
+    static void HoopFromOutside()
+    {
+        var p = Params.ForHoops(); var r = new Random(11); float rim = p[P.RimHeight], rad = p[P.BallRadius], tip = Hoop.Tip(p); int wrong = 0, ring = 0;
+        for (int i = 0; i < 100000; i++)
+        {
+            float side = i % 2 == 0 ? 1 : -1;
+            var b = new BallState { Pos = new Vec(side * (tip - rad - (float)r.NextDouble() * 3), rad + (float)r.NextDouble() * (rim - rad)), Vel = new Vec(side * (float)r.NextDouble() * 30, (float)(r.NextDouble() * 2 - 1) * 30).ClampLength(30) };
+            bool above = false;
+            for (int s = 0; s < 40; s++)
+            {
+                Vec was = b.Vel; BallSim.Step(p, ref b, NoCars, Dt);
+                if ((b.Vel - was).Length > 1 && b.Pos.Y > rim - rad) ring++;
+                if (b.Pos.Y >= rim) { above = true; break; }           // flew over the ring: may count from here on
+                if (BallSim.GoalSide(p, b) != 0) { wrong++; break; }
+            }
+            if (!above && Math.Abs(b.Pos.X) > tip) wrong++;
+        }
+        Console.WriteLine($"    {ring} Mal den Ring von unten oder von der Seite getroffen");
+        Check(wrong == 0, $"{wrong} Koerbe von aussen oder unten"); Check(ring > 1000, "Ring kaum getroffen, Test sagt nichts aus");
+    }
+
+    static void HoopFromAbove()
+    {
+        var p = Params.ForHoops(); var r = new Random(12); float reach = p[P.BallRadius] + p[P.RimRadius], tip = Hoop.Tip(p), hw = p[P.ArenaWidth] / 2; int missed = 0;
+        for (int i = 0; i < 100000; i++)
+        {
+            float side = i % 2 == 0 ? 1 : -1, x = tip + reach + (float)r.NextDouble() * (hw - tip - reach - p[P.BallRadius]);
+            var b = new BallState { Pos = new Vec(side * x, p[P.RimHeight] + 0.05f), Vel = new Vec(0, -(float)r.NextDouble() * 20) };
+            if (Fly(p, ref b, 1.5f) != side) missed++;
+        }
+        Check(missed == 0, $"{missed} Baelle von oben zaehlen nicht");
+        foreach (float side in new[] { -1f, 1f })
+        {
+            Vec mid = Hoop.Middle(p, side); float rad = p[P.BallRadius];
+            foreach (float y in new[] { 1f, 0.01f, -0.5f * rad, -0.95f * rad }) Check(BallSim.GoalSide(p, new BallState { Pos = mid + new Vec(0, y) }) == 0, $"zaehlt zu frueh, {y} neben der Ringebene");
+            Check(BallSim.GoalSide(p, new BallState { Pos = mid - new Vec(0, rad * 1.05f) }) == side, "ganzer Ball unter dem Ring zaehlt nicht");
+            Check(BallSim.GoalSide(p, new BallState { Pos = new Vec(side * (tip - 0.1f), rad) }) == 0, "Ball vor dem Netz zaehlt");
+        }
+    }
+
+    static void HoopPushed()
+    {
+        var p = Params.ForHoops(); var r = new Random(13); float rim = p[P.RimHeight], rad = p[P.BallRadius], tip = Hoop.Tip(p); int wrong = 0, hits = 0;
+        for (int i = 0; i < 4000; i++)
+        {
+            float side = i % 2 == 0 ? 1 : -1;
+            var b = new BallState { Pos = new Vec(side * (tip - rad), rad + (float)r.NextDouble() * (rim - rad - 0.3f)) };
+            Vec at = b.Pos + new Vec(-side * 1.6f, (float)(r.NextDouble() * 1.6 - 0.8)); float max = p[P.CarMaxSpeed];
+            var car = new CarBody { Id = 1, Angle = (float)r.NextDouble() * 6.28f, Pos = at, Vel = (b.Pos - at).NormalizedOr(new Vec(side, 0)) * max };
+            for (int f = 0; f < 60; f++)
+            {
+                car.Pos += car.Vel * (1f / 60f);                             // the host moves the cars once per frame, not per step
+                bool above = false;
+                for (int s = 0; s < 2; s++) { if (BallSim.Step(p, ref b, new List<CarBody> { car }, Dt) >= 0) hits++; if (b.Pos.Y >= rim) above = true; }
+                if (above) break;
+                if (Math.Abs(b.Pos.X) > tip) { wrong++; break; }
+            }
+        }
+        Check(wrong == 0, $"{wrong} Mal durch das Netz gedrueckt"); Check(hits > 4000, "Auto trifft den Ball nicht");
+    }
+
+    static void HoopNoRest()
+    {
+        var p = Params.ForHoops(); var r = new Random(14); float rad = p[P.BallRadius], tip = Hoop.Tip(p);
+        for (int i = 0; i < 400 && _failed < 5; i++)
+        {
+            // i = 0 lands exactly on top of the ring
+            var b = new BallState { Pos = new Vec(i == 0 ? tip : Rnd(r, tip + 1, 0).X, 4.5f + (float)r.NextDouble() * 5), Vel = i == 0 ? new Vec() : Rnd(r, 12, 12) };
+            int side = Fly(p, ref b, 40, q => Check(q.Pos.IsFinite && q.Pos.Y >= rad - 0.02f && q.Pos.Y <= p[P.ArenaHeight] - rad + 0.02f && Math.Abs(q.Pos.X) <= p[P.ArenaWidth] / 2 - rad + 0.02f, $"ausserhalb {q.Pos}"));
+            Check(side != 0 || b.Pos.Y < rad + 0.4f, $"haengt bei {b.Pos}, Start {i}");
+        }
+    }
+
+    static void HoopBounces()
+    {
+        var p = Params.ForHoops(); float tip = Hoop.Tip(p), rim = p[P.RimHeight], hw = p[P.ArenaWidth] / 2, rad = p[P.BallRadius];
+        var b = new BallState { Pos = new Vec(tip - 0.3f, rim + 2), Vel = new Vec(0, -6) }; for (int s = 0; s < 45; s++) BallSim.Step(p, ref b, NoCars, Dt);
+        Check(b.Vel.X < -1f && b.Pos.X < tip, $"prallt nicht vom Ring ins Feld: {b.Vel}");
+        b = new BallState { Pos = new Vec(tip - 3, 2.2f), Vel = new Vec(12, 0) }; for (int s = 0; s < 40; s++) BallSim.Step(p, ref b, NoCars, Dt);
+        Check(b.Vel.X < -5f, $"prallt nicht vom Netz: {b.Vel}");
+        b = new BallState { Pos = new Vec(hw - 3, 7), Vel = new Vec(12, 0) }; for (int s = 0; s < 40; s++) BallSim.Step(p, ref b, NoCars, Dt);
+        Check(b.Vel.X < -5f, $"prallt nicht vom Brett: {b.Vel}");
+        b = new BallState { Pos = new Vec(0, rad), Vel = new Vec(12, 0) }; float top = 0; Fly(p, ref b, 3, q => top = Math.Max(top, q.Pos.Y));
+        Check(top > rim, $"rollender Ball springt am Netz nur auf {top}");
+    }
+
+    static void HoopFlow()
+    {
+        foreach (float side in new[] { -1f, 1f })
+        {
+            var p = Params.ForHoops(); var m = new Match(p); const float f = 1f / 60f; m.Update(NoCars, f, true); m.Update(NoCars, f, true);
+            Check(m.Phase == Phase.Play && m.Ball.Vel.Y > 6, "Hochball startet nicht");
+            m.Ball = new BallState { Pos = Hoop.Middle(p, side) + new Vec(0, 2), Vel = new Vec(0, -5) };
+            MatchEvent Next(out float took) { took = 0; for (int i = 0; i < 600; i++) { took += f; var e = m.Update(NoCars, f, true); if (e != MatchEvent.None) return e; } return MatchEvent.None; }
+            Check(Next(out _) == MatchEvent.Goal && m.Phase == Phase.Sink, "kein Korb"); int team = side > 0 ? 0 : 1;
+            Check(m.ScoringTeam == team && m.Score[team] == 1 && m.Score[1 - team] == 0, "falsches Team bekommt den Punkt");
+            float y = m.Ball.Pos.Y; Check(!m.Shoot(new CarBody { Pos = m.Ball.Pos }, Shot.Red, new Vec(0, 1), 9), "Schuss im Netz moeglich");
+            Check(Next(out float sink) == MatchEvent.Burst && m.Phase == Phase.GoalPause && Math.Abs(sink - p[P.SinkTime]) < 0.03f, $"Sinken dauert {sink}");
+            Check(m.Ball.Pos.Y < y && Math.Abs(m.Ball.Pos.X) > Hoop.Tip(p), "Ball sinkt nicht im Netz");
+            Check(Next(out float pause) == MatchEvent.Kickoff && Math.Abs(pause - p[P.GoalPause]) < 0.03f, $"Pause dauert {pause}");
+            Check(m.Score[team] == 1 && m.Ball.Pos.X == 0 && m.Ball.Vel.Length == 0, "Anstoss falsch oder doppelt gezaehlt");
+            Check(Wire.TryEvent(Wire.Event(MatchEvent.Burst, team, 3), out var e2, out int t2, out _) && e2 == MatchEvent.Burst && t2 == team, "Ereignis Burst");
+            Check(Wire.TrySnap(Wire.Snap(new Snapshot { Phase = Phase.Sink }), out var s2) && s2.Phase == Phase.Sink, "Phase Sink");
+        }
+    }
+
+    /// A whole game as the plugin runs it: cars, ramming, ball. Bots react a little late after each kickoff.
+    static (int left, int right, int own, float idle) BotGame(Params p, int left, int right, int seed, float seconds)
+    {
+        var r = new Random(seed); var m = new Match(p); var bot = new HoopBot(); int n = left + right, own = 0; float idle = 0;
+        var team = new int[n]; var place = new int[n]; int a = 0, b = 0;
+        for (int i = 0; i < n; i++) { bool l = b >= right || (a < left && i % 2 == 0); team[i] = l ? 0 : 1; place[i] = l ? a++ : b++; }
+        var cars = new CarState[n]; var from = new float[n]; var pause = new float[n];
+        List<CarBody> All() { var l = new List<CarBody>(); for (int i = 0; i < n; i++) { var q = Body(cars[i], i); q.Team = team[i]; l.Add(q); } return l; }
+        void Place(float free) { for (int i = 0; i < n; i++) { cars[i] = CarSim.Spawn(p, team[i], place[i]); cars[i].Refill = n - 2 * (team[i] == 0 ? left : right) > 0 ? p[P.ShortTeamBoost] : 1; from[i] = free + 0.05f + (float)r.NextDouble() * 0.35f; } }
+        Place(0);
+        for (float t = 0; t < seconds; t += 1f / 60f)
+        {
+            if (m.Phase == Phase.Play)
+            {
+                var seen = All(); var ball = m.Ball;       // as in the game: all bots of a frame see the same ball
+                for (int i = 0; i < n; i++)
+                {
+                    var e = CarSim.Step(p, ref cars[i], t >= from[i] ? bot.Think(p, cars[i], i, team[i], ball, seen) : new CarInput(), 1f / 60f, m.Ball);
+                    if (e.Shot != Shot.None) { var q = Body(cars[i], i); q.Team = team[i]; m.Shoot(q, e.Shot, e.ShotDir, 0.3f); }
+                }
+                var now = All();
+                for (int i = 0; i < n; i++) { pause[i] -= 1f / 60f; for (int k = 0; k < n; k++) if (k != i && Bump.Solve(p, ref cars[i], i, now[k], pause[i] <= 0, out _)) { pause[i] = Bump.RamPause; break; } }
+                if (m.Ball.Vel.Length < 0.6f && m.Ball.Pos.Y < p[P.BallRadius] + 0.2f) idle += 1f / 60f;
+            }
+            var ev = m.Update(All(), 1f / 60f, true);
+            if (ev == MatchEvent.Goal && m.LastTouch >= 0 && team[m.LastTouch] != m.ScoringTeam) own++;
+            if (ev == MatchEvent.Kickoff) Place(t + p[P.KickoffDelay]);
+            if (!m.Ball.Pos.IsFinite || cars.Any(c => !c.Pos.IsFinite)) throw new Exception("Rechenfehler: " + m.Ball.Pos);
+        }
+        return (m.Score[0], m.Score[1], own, idle);
+    }
+
+    static void HoopBots()
+    {
+        // 800, because with 200 the share of wins still varies by about 4 points from chance alone
+        foreach (var (left, right, games) in new[] { (2, 2, 800), (1, 1, 80), (4, 4, 80), (2, 1, 80) })
+        {
+            var g = new (int left, int right, int own, float idle)[games];
+            System.Threading.Tasks.Parallel.For(0, games, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i => g[i] = BotGame(Params.ForHoops(), left, right, i + 1, 150));
+            int all = g.Sum(x => x.left + x.right), wins = g.Count(x => x.left > x.right), lost = g.Count(x => x.left < x.right), within = g.Count(x => x.left + x.right >= 3 && x.left + x.right <= 10);
+            float share = 100f * wins / Math.Max(1, wins + lost), own = 100f * g.Sum(x => x.own) / Math.Max(1, all);
+            Console.WriteLine($"    {left} gegen {right}: {all / (float)games:0.0} Koerbe je Partie, {100f * within / games:0} % der Partien mit 3 bis 10, Eigenkoerbe {own:0} %, links gewinnt {share:0} %, Ball liegt {g.Average(x => x.idle):0.0} s");
+            Check(g.Max(x => x.idle) < 10, "Ball bleibt liegen");
+            if (left != 2 || right != 2) continue;
+            Check(within >= 0.9f * games, "zu viele oder zu wenige Koerbe"); Check(own < 10, "zu viele Eigenkoerbe"); Check(share >= 45 && share <= 55, "eine Seite ist im Vorteil");
+        }
+    }
+
+    static void HoopBotsFuzz()
+    {
+        System.Threading.Tasks.Parallel.For(0, 60, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i =>
+        {
+            var r = new Random(i); var v = new float[(int)P.Count];
+            for (int k = 0; k < v.Length; k++) { var d = Params.Defs[k]; v[k] = d.Min + (float)r.NextDouble() * (d.Max - d.Min); }
+            v[(int)P.Mode] = 1; BotGame(Params.FromArray(v), 2, 2, i, 15);       // throws on NaN
+        });
+    }
+
+    static void HoopSave()
+    {
+        // A shot of team 0 falls into the right basket. A car next to it knocks it out: a save for team 1, nothing for the own team.
+        foreach (int keeper in new[] { 1, 0 })
+        {
+            var p = Params.ForHoops(); var m = new Match(p); m.Update(NoCars, 0.02f, true); m.Update(NoCars, 0.02f, true);
+            var fall = new BallState { Pos = new Vec(Hoop.Tip(p) + 0.9f, p[P.RimHeight] + 2.5f), Vel = new Vec(0, -2) };
+            int saves = 0, goals = 0;
+            for (int again = 0; again < 2; again++)     // the second time comes too soon to be shown again
+            {
+                Check(m.Shoot(new CarBody { Id = 0, Team = 0, Pos = m.Ball.Pos }, Shot.Red, new Vec(0, 1), 9), "Schuss abgelehnt"); m.Ball = fall;
+                Check(Hoop.Lands(p, m.Ball) == 1, "Ausgangslage falsch");
+                var car = new CarBody { Id = keeper + 2, Team = keeper, Pos = fall.Pos + new Vec(1.6f, 0), Vel = new Vec(-14, 0) };
+                for (int i = 0; i < 30; i++)
+                {
+                    var e = m.Update(new List<CarBody> { car }, 1f / 60f, true); if (i < 8) car.Pos += car.Vel * (1f / 60f); else car.Pos = new Vec(0, 0.3f);
+                    if (e == MatchEvent.Goal) goals++;
+                    if (e == MatchEvent.Save) { saves++; Check(m.Saver == keeper + 2 && m.SavingTeam == keeper, "falscher Retter"); }
+                }
+                Check(m.LastTouch == keeper + 2, "Ball nicht getroffen");
+            }
+            Check(goals == 0 && saves == (keeper == 1 ? 1 : 0), $"Team {keeper}: {saves} mal gehalten, {goals} Koerbe");
+        }
+        Check(Wire.TryEvent(Wire.Event(MatchEvent.Save, 1, 5), out var s, out int team, out int by) && s == MatchEvent.Save && team == 1 && by == 5, "Ereignis Save");
+        Check(!Wire.TryEvent(Wire.Event((MatchEvent)5, 1, 5), out _, out _, out _), "unbekanntes Ereignis angenommen");
+    }
+
+    static void HoopDeflected()
+    {
+        // Team 0 has shot, the ball falls into the right basket. Car 1 (team 1) touches it: only if it would have missed it is an own basket.
+        foreach (bool misses in new[] { false, true })
+        {
+            var p = Params.ForHoops(); var m = new Match(p); m.Update(NoCars, 0.02f, true); m.Update(NoCars, 0.02f, true);
+            float x = misses ? Hoop.Tip(p) - 1.6f : Hoop.Tip(p) + 2f, y = p[P.RimHeight] + 2.5f;
+            m.Shoot(new CarBody { Id = 0, Team = 0, Pos = m.Ball.Pos }, Shot.Red, new Vec(0, 1), 9); m.Ball = new BallState { Pos = new Vec(x, y), Vel = new Vec(0, -2) };
+            Check((Hoop.Lands(p, m.Ball) == 1) == !misses, "Ausgangslage falsch");
+            var cars = new List<CarBody> { new CarBody { Id = 0, Team = 0, Pos = new Vec(-5, 0.3f) }, new CarBody { Id = 1, Team = 1, Pos = new Vec(x - 1.25f, y), Vel = new Vec(misses ? 4 : 1, 0) } };
+            var e = MatchEvent.None; for (int i = 0; i < 200 && e == MatchEvent.None; i++) { e = m.Update(cars, 1f / 60f, true); var c = cars[1]; if (i < 6) c.Pos += c.Vel * (1f / 60f); else c.Pos = new Vec(0, 0.3f); cars[1] = c; }
+            Check(e == MatchEvent.Goal && m.ScoringTeam == 0 && m.LastTouch == (misses ? 1 : 0), $"falscher Torschuetze {m.LastTouch}, Ereignis {e}");
+        }
+    }
+
+    static void HoopNetwork()
+    {
+        foreach (var (delay, jitter, loss) in new[] { (0.01f, 0.005f, 0.0), (0.04f, 0.02f, 0.02), (0.08f, 0.03f, 0.05) })
+        {
+            var (now, late) = Network(delay, jitter, loss, 120, 5, Params.ForHoops());
+            float At(List<float> d, double q) => d[(int)(d.Count * q)];
+            Console.WriteLine($"    {delay * 1000,2:0} ms: zeitgleich zum Host {At(now, .5):0.00} (95 %: {At(now, .95):0.00}), ohne die Laufzeit {At(late, .5):0.00} (95 %: {At(late, .95):0.00}); Ball ist 1,4 breit");
+            Check(At(late, .5) < 0.5f && At(late, .95) < 2f, "Ball laeuft auseinander");
+        }
+        // The own prediction runs into the basket: the score still comes from the host alone.
+        var p = Params.ForHoops(); var remote = new RemoteBall();
+        remote.Receive(new Snapshot { Seq = 1, Phase = Phase.Play, Ball = new BallState { Pos = Hoop.Middle(p, 1) + new Vec(0, 0.5f), Vel = new Vec(0, -6) } });
+        for (int i = 0; i < 12; i++) remote.Update(p, NoCars, 1f / 60f);
+        Check(remote.Score[0] == 0 && BallSim.GoalSide(p, remote.Sim) == 1 && remote.Sim.Pos.Y >= p[P.BallRadius] - 0.01f, "Mitspieler zaehlt selbst oder Ball faellt durch den Boden");
+
+        // A basket on another machine: 80 ms late, 5 % of the messages lost, phases in the right order, the ball stays in the net.
+        for (int seed = 0; seed < 20; seed++)
+        {
+            var m = new Match(p); remote = new RemoteBall(); var r = new Random(seed); var queue = new List<(float at, Snapshot s)>(); var seen = new List<Phase>(); ushort seq = 0;
+            m.Update(NoCars, 1f / 60f, true); m.Update(NoCars, 1f / 60f, true); m.Ball = new BallState { Pos = Hoop.Middle(p, -1) + new Vec(0, 3), Vel = new Vec(-1, 0) };
+            for (int f = 0; f < 60 * 7; f++)
+            {
+                float t = f / 60f; m.Update(NoCars, 1f / 60f, true);
+                if (f % 2 == 0 && r.NextDouble() > 0.05) queue.Add((t + 0.08f + (float)r.NextDouble() * 0.03f, new Snapshot { Seq = ++seq, Phase = m.Phase, Ball = m.Ball, ScoreA = (byte)m.Score[0], ScoreB = (byte)m.Score[1] }));
+                foreach (var q in queue.Where(q => q.at <= t).OrderBy(q => q.at)) remote.Receive(q.s); queue.RemoveAll(q => q.at <= t);
+                remote.Update(p, NoCars, 1f / 60f);
+                if (seq > 0 && remote.Phase != Phase.Waiting && (seen.Count == 0 || seen[seen.Count - 1] != remote.Phase)) seen.Add(remote.Phase);
+                if (remote.Phase == Phase.Sink) Check(remote.Shown.X < -Hoop.Tip(p) && remote.Shown.Y < p[P.RimHeight] && remote.Shown.Y > p[P.BallRadius] - 0.05f && remote.Score[0] + remote.Score[1] == 1, $"Ball im Korb beim Mitspieler: {remote.Shown}");
+            }
+            Check(string.Join(" ", seen) == "Play Sink GoalPause Kickoff Play", "Reihenfolge beim Mitspieler: " + string.Join(" ", seen));
+        }
+    }
+
+    static void HoopRefill()
+    {
+        var p = Params.ForHoops(); var a = CarSim.Spawn(p, 0, 0); var b = a; a.Boost = b.Boost = 0; b.Refill = p[P.ShortTeamBoost];
+        a = Drive(p, a, 1, new CarInput()); b = Drive(p, b, 1, new CarInput());
+        Check(Math.Abs(b.Boost / a.Boost - 1.5f) < 0.02f, $"{a.Boost} gegen {b.Boost}");
     }
 
     // ---------------------------------------------------------------- ball

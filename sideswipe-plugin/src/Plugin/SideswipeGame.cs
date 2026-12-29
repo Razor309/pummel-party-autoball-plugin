@@ -48,14 +48,16 @@ namespace Sideswipe
         Match _match;                         // host
         RemoteBall _remote;                   // everyone else
         readonly List<Car> _cars = new List<Car>();
-        readonly List<CarBody> _bodies = new List<CarBody>();
+        readonly List<CarBody> _bodies = new List<CarBody>(), _before = new List<CarBody>();
+        readonly HoopBot _hoopBot = new HoopBot();
+        BallState _seenBall;                  // what all cars of the host see in this frame. A shot changes the ball at once: whoever came later would already react to it, and lose more often
         readonly HashSet<ushort> _withPlugin = new HashSet<ushort>();
         readonly List<Pose> _poses = new List<Pose>(), _received = new List<Pose>();
         internal static int DevOwn = -1;          // development only: show this bot like the own car
         void ShowAsOwn(int id) { DevOwn = id; foreach (var c in _cars) { c.View?.Destroy(); c.View = new CarView(_root, _p, c.Team, c.Player.GamePlayer.MOD_UIColor, c.Player.GamePlayer.Name, c.Human); } }
         int _frames; float _slowest, _framesFrom;
         Transform _root;
-        Stadium _stadium;
+        IScenery _stadium;
         BallView _ballView;
         Fx _fx;
         Hud _hud;
@@ -70,15 +72,18 @@ namespace Sideswipe
 
         Phase CurrentPhase => _host ? _match.Phase : _remote.Phase;
 
-        public void Begin(SimpleModController controller, string modName)
+        string Title => _hoops ? "Autokorb" : "Autoball";
+        bool _hoops;                          // by the name of the mod; the values of the host decide what is played
+
+        public void Begin(SimpleModController controller, string modName, bool hoops)
         {
-            _controller = controller;
+            _controller = controller; _hoops = hoops;
             _host = NetSystem.IsServer;
             _started = Time.time;
             NetBridge.EnsureRegistered();
             Current = this;
-            Plugin.Log.LogInfo($"Sideswipe laeuft in \"{modName}\" als {(_host ? "Host" : "Mitspieler")}.");
-            if (_host) Activate(Plugin.ReadParams());
+            Plugin.Log.LogInfo($"{Title} laeuft in \"{modName}\" als {(_host ? "Host" : "Mitspieler")}.");
+            if (_host) Activate(Plugin.ReadParams(hoops));
         }
 
         void OnDestroy()
@@ -101,7 +106,7 @@ namespace Sideswipe
             _p = p;
             _root = new GameObject("Sideswipe").transform;
             float t = Time.realtimeSinceStartup;
-            _stadium = new Stadium(_root, p);
+            _stadium = p.Hoops ? new Court(_root, p) : (IScenery)new Stadium(_root, p);
             _ballView = new BallView(_root, p);
             _fx = Fx.Create(_root);
             _follow = new Follow();
@@ -176,12 +181,38 @@ namespace Sideswipe
         {
             Color c = Visuals.ShotColor(shot); var pos = Visuals.V(at, -0.4f); float r = _p[P.BallRadius];
             _shotShown = Time.time;
-            _ballView.Shine(shot); Sounds.Shot(shot);
+            _ballView.Shine(shot); Sounds.Shot(shot); TouchedAt(at);
             _fx.Glow(pos, c, r * 7, 0.22f); _fx.Ring(pos, c, r * 1.5f, r * 9, 0.4f); _fx.Flare(pos, Visuals.A(Color.white, 0.6f), r * 5, 0.18f);
             _fx.Sparks(pos, c, 26, 13, 0.22f);
             if (shot == Shot.Red) _fx.Sparks(pos, new Color(0.2f, 0.6f, 1f), 18, 11, 0.22f);
             _hud?.Pop(Visuals.ShotName(shot), Color.Lerp(c, Color.white, 0.15f), pos);
             _follow.Shake(shot == Shot.Purple ? 0.3f : 0.45f);
+        }
+
+        /// Colours the ball after the team that has just touched it. Every machine sees for itself which car is there.
+        void TouchedAt(Vec ball)
+        {
+            if (!_p.Hoops) return;
+            float least = 0.6f; int team = -1;
+            foreach (var c in _cars)
+            {
+                if (c.Player == null || c.Player.IsDead) continue;
+                var b = Body(c); float gap = CarShape.Gap(_p, b.Pos, b.Angle, ball, out _, out _);
+                if (gap < least) { least = gap; team = c.Team; }
+            }
+            if (team >= 0) _ballView.Touched(team);
+        }
+
+        /// Ring and backboard have their own sounds.
+        void HitSound(Vec ball, Vec away, float force)
+        {
+            if (_p.Hoops && ball.Y > _p[P.RimHeight] - _p[P.BallRadius])
+            {
+                float side = ball.X < 0 ? -1 : 1, r = _p[P.BallRadius];
+                if ((ball - new Vec(side * Hoop.Tip(_p), _p[P.RimHeight])).Length < r + _p[P.RimRadius] + 0.3f) { Sounds.Rim(force); return; }
+                if (_p[P.ArenaWidth] / 2 - side * ball.X < r + 0.35f && away.X * side < -0.7f) { Sounds.Backboard(force); return; }
+            }
+            Sounds.Ball(force);
         }
 
         void ShowReset(Car c)
@@ -203,11 +234,20 @@ namespace Sideswipe
             else if (e == MatchEvent.Goal)
             {
                 _afterGoal = true;
-                GoalExplosion(team);
+                if (_p[P.SinkTime] > 0) { _ballView.Shine(Shot.White); _stadium.Goal(1 - team); Sounds.Swish(); }      // the ball sinks through the net first
+                else GoalExplosion(team);
+                if (_p.Hoops) { Vec ring = Hoop.Middle(_p, team == 0 ? 1 : -1); _follow.LookAt(new Vector2(ring.X, ring.Y), _p[P.SinkTime] + 0.5f); }
                 var by = _cars.FirstOrDefault(c => c.Id == scorer);
-                string name = by == null ? "" : by.Team == team ? "\n<size=60%><noparse>" + by.Player.GamePlayer.Name + "</noparse></size>" : "\n<size=60%>Eigentor: <noparse>" + by.Player.GamePlayer.Name + "</noparse></size>";
-                _hud?.Show($"TOR FÜR {Visuals.TeamName[team]}!" + name, Visuals.TeamColor[team], _p[P.GoalPause]);
+                string name = by == null ? "" : by.Team == team ? "\n<size=60%><noparse>" + by.Player.GamePlayer.Name + "</noparse></size>" : "\n<size=60%>" + (_p.Hoops ? "Eigenkorb" : "Eigentor") + ": <noparse>" + by.Player.GamePlayer.Name + "</noparse></size>";
+                _hud?.Show((_p.Hoops ? "KORB" : "TOR") + $" FÜR {Visuals.TeamName[team]}!" + name, Visuals.TeamColor[team], _p[P.SinkTime] + _p[P.GoalPause]);
             }
+            else if (e == MatchEvent.Save)
+            {
+                var by = _cars.FirstOrDefault(c => c.Id == scorer);
+                _hud?.Show("GEHALTEN!" + (by == null ? "" : "\n<size=60%><noparse>" + by.Player.GamePlayer.Name + "</noparse></size>"), Visuals.TeamColor[team], 1f);
+                Sounds.Save();
+            }
+            else if (e == MatchEvent.Burst) GoalExplosion(team);
         }
 
         // ---------------------------------------------------------------- frame
@@ -216,6 +256,7 @@ namespace Sideswipe
         {
             if (_p == null) return;
             FindCars();
+            ShareBoost();
             _bodies.Clear();
             foreach (var c in _cars)
                 if ((_host || c.Mine) && !c.Player.IsDead) _bodies.Add(Body(c));
@@ -223,8 +264,16 @@ namespace Sideswipe
             Countdown();
             UpdatePads();
             UpdateRams();
-            if (_host) UpdateHost();
+            if (_host) { UpdateHost(); _seenBall = _match.Ball; }
             else _remote.Update(_p, _bodies, Time.deltaTime);
+        }
+
+        /// With an odd number of players the smaller team fills up its boost faster.
+        void ShareBoost()
+        {
+            int blue = 0; foreach (var c in _cars) if (c.Team == 0) blue++;
+            int orange = _cars.Count - blue;
+            foreach (var c in _cars) c.State.Refill = (c.Team == 0 ? blue < orange : orange < blue) ? _p[P.ShortTeamBoost] : 1;
         }
 
         float _kickoffAt; bool _afterGoal; int _counted;           // shown last, 0 = the ball is free
@@ -236,8 +285,9 @@ namespace Sideswipe
             float left = _kickoffAt - Time.time; int n = Mathf.Max(0, Mathf.CeilToInt(left));
             if (n >= _counted) return;
             _counted = n;
+            if (_p.Hoops) Sounds.Tick(n == 0);
             if (n > 0) { _hud?.Show(n.ToString(), Color.white, left - (n - 1), -0.03f); return; }
-            Sounds.Kickoff();
+            if (!_p.Hoops) Sounds.Kickoff();
             _hud?.Show("LOS!", new Color(1f, 0.85f, 0.2f), 0.6f, -0.03f);
         }
 
@@ -261,14 +311,17 @@ namespace Sideswipe
         {
             var phase = CurrentPhase;
             if (phase == Phase.Waiting || phase == Phase.Kickoff) return;
+            // All cars as they are now. Otherwise the first one in the list would already have moved when the second one is computed, and win more often.
+            _before.Clear(); foreach (var c in _cars) _before.Add(Body(c));
             foreach (var c in _cars)
             {
                 c.RamPause -= Time.deltaTime;
                 if (!c.Mine || c.Player.IsDead) continue;
-                foreach (var o in _cars)
+                for (int i = 0; i < _cars.Count; i++)
                 {
+                    var o = _cars[i];
                     if (o == c || o.Player.IsDead) continue;
-                    if (!Bump.Solve(_p, ref c.State, c.Id, Body(o), c.RamPause <= 0 && phase == Phase.Play, out _)) continue;
+                    if (!Bump.Solve(_p, ref c.State, c.Id, _before[i], c.RamPause <= 0 && phase == Phase.Play, out _)) continue;
                     c.RamPause = Bump.RamPause;
                     var at = Visuals.V((c.State.Pos + Centre(o)) * 0.5f, -0.5f);
                     _fx.Sparks(at, new Color(1f, 0.8f, 0.4f), 22, 10, 0.18f); _fx.Ring(at, new Color(1f, 0.85f, 0.6f), 0.3f, 2.4f, 0.25f); _fx.Smoke(at, new Color(0.8f, 0.8f, 0.85f, 0.35f), 5, 2, 0.6f);
@@ -283,14 +336,14 @@ namespace Sideswipe
         void GoalExplosion(int team)
         {
             float side = team == 0 ? 1f : -1f;           // team 0 scores in the right goal
-            var at = new Vec(side * _p[P.ArenaWidth] / 2, _p[P.GoalBottom] + _p[P.GoalHeight] / 2);
+            var at = _p.Hoops ? Hoop.Middle(_p, side) - new Vec(0, _p[P.RimHeight] / 2) : new Vec(side * _p[P.ArenaWidth] / 2, _p[P.GoalBottom] + _p[P.GoalHeight] / 2);
             var pos = Visuals.V(at, -0.3f); Color c1 = Visuals.TeamColor[team];
             _fx.Glow(pos, Visuals.A(Color.white, 0.55f), 7, 0.2f); _fx.Glow(pos, Visuals.A(c1, 0.6f), 17, 0.7f); _fx.Flare(pos, Visuals.A(Color.Lerp(c1, Color.white, 0.4f), 0.5f), 10, 0.35f);
             _fx.Ring(pos, c1, 1, 20, 0.7f); _fx.Ring(pos, Visuals.A(Color.white, 0.6f), 0.5f, 12, 0.45f);
             _fx.Sparks(pos, c1, 110, 24, 0.38f, default, 0.8f); _fx.Smoke(pos, Visuals.A(Color.Lerp(c1, Color.white, 0.5f), 0.45f), 26, 7, 2.2f);
             _fx.Confetti(pos, c1, 90); _fx.Confetti(new Vector3(0, _p[P.ArenaHeight] - 1, -0.5f), c1, 60);
             _stadium.Goal(1 - team); _follow.Shake(1f);
-            Sounds.Goal();
+            if (_p.Hoops) { _fx.Fire(pos, 6); Sounds.Basket(); } else Sounds.Goal();
             float reach = _p[P.ArenaWidth] * 0.3f;
             foreach (var c in _cars)
             {
@@ -307,11 +360,11 @@ namespace Sideswipe
             var e = _match.Update(_bodies, Time.deltaTime, _controller.State == MinigameControllerState.Playing);
             if (e != MatchEvent.None)
             {
-                int scorer = _match.LastTouch;
+                bool save = e == MatchEvent.Save; int scorer = save ? _match.Saver : _match.LastTouch, team = save ? _match.SavingTeam : _match.ScoringTeam;
                 if (e == MatchEvent.Goal)
                     foreach (var c in _cars) if (c.Team == _match.ScoringTeam) c.Player.Score++;
-                NetBridge.Send(_controller, NetRPCDelivery.RELIABLE_ORDERED, Wire.Event(e, _match.ScoringTeam, scorer));
-                OnEvent(e, _match.ScoringTeam, scorer);
+                NetBridge.Send(_controller, NetRPCDelivery.RELIABLE_ORDERED, Wire.Event(e, team, scorer));
+                OnEvent(e, team, scorer);
                 _nextSnapshot = 0;
             }
 
@@ -449,7 +502,7 @@ namespace Sideswipe
             else
             {
                 var input = ReadInput(c);
-                var e = CarSim.Step(_p, ref c.State, input, dt, phase == Phase.Play ? (_host ? _match.Ball : _remote.Sim) : (BallState?)null);
+                var e = CarSim.Step(_p, ref c.State, input, dt, phase == Phase.Play ? (_host ? _seenBall : _remote.Sim) : (BallState?)null);
                 ShowCar(c, e, input);
                 if (e.Jumped) mover.OnJump?.Invoke();
                 if (e.Shot != Shot.None) Shoot(c, e.Shot, e.ShotDir);
@@ -497,8 +550,8 @@ namespace Sideswipe
             var gp = c.Player.GamePlayer;
             if (gp.IsAI)
             {
-                var ball = _host ? _match.Ball : _remote.Sim;
-                return Plugin.BotsPlay && CurrentPhase == Phase.Play && Time.time >= c.BotFrom ? Bot.Think(_p, c.State, c.Team, ball) : new CarInput();
+                var ball = _host ? _seenBall : _remote.Sim;
+                return Plugin.BotsPlay && CurrentPhase == Phase.Play && Time.time >= c.BotFrom ? _p.Hoops ? _hoopBot.Think(_p, c.State, c.Id, c.Team, ball, _bodies) : Bot.Think(_p, c.State, c.Team, ball) : new CarInput();
             }
             if (!c.CanAct || gp.RewiredPlayer == null) return new CarInput();
             var pad = gp.RewiredPlayer;
@@ -545,7 +598,7 @@ namespace Sideswipe
             Vec ball = _host ? _match.Ball.Pos : _remote.Shown, ballVel = _host ? _match.Ball.Vel : _remote.Sim.Vel;
             bool visible = phase != Phase.GoalPause;
             if (visible) _lastBall = ball;
-            _ballView.Update(visible, ball, phase == Phase.Play ? ballVel : new Vec(), dt);
+            _ballView.Update(visible, phase == Phase.Sink, ball, phase == Phase.Play || phase == Phase.Sink ? ballVel : new Vec(), dt);
 
             // A sudden change of speed that gravity cannot explain is a hit or a bounce.
             Vec change = ballVel - _lastBallVel; float jolt = change.Length;
@@ -553,11 +606,11 @@ namespace Sideswipe
             if (phase == Phase.Play && jolt > 2.5f && Time.time - _shotShown > 0.12f)
             {
                 float force = Mathf.Clamp01(jolt / 20f); Vec from = change.NormalizedOr(new Vec(0, 1)); var at = Visuals.V(ball - from * _p[P.BallRadius], -0.4f);
-                Sounds.Ball(force);
+                HitSound(ball, from, force); TouchedAt(ball);
                 if (jolt > 5f) { _fx.Ring(at, new Color(0.75f, 0.9f, 1f, 0.8f), 0.3f, 1 + 3 * force, 0.25f); _fx.Sparks(at, new Color(0.7f, 0.9f, 1f), 4 + (int)(14 * force), 4 + 8 * force, 0.16f, new Vector2(from.X, from.Y)); }
                 if (jolt > 12f) _follow.Shake(0.35f * force);
             }
-            float goal = _p[P.ArenaWidth] / 2;
+            float goal = _p.Hoops ? Hoop.Tip(_p) : _p[P.ArenaWidth] / 2;
             _stadium.Update(dt, visible ? Mathf.InverseLerp(9, 2, ball.X + goal) : 0, visible ? Mathf.InverseLerp(9, 2, goal - ball.X) : 0);
             for (int i = 0; i < _padViews.Length; i++) { _padViews[i].gameObject.SetActive(_pads.Ready(i)); _padViews[i].localScale = Vector3.one * (1 + 0.08f * Mathf.Sin(Time.time * 4 + i)); }
 
@@ -596,7 +649,7 @@ namespace Sideswipe
             }
             _follow.Update(cam, _p, _watched, new Vector2(_lastBall.X, _lastBall.Y), dt);
 
-            if (_hud == null || !_hud.Alive) { _hud?.Destroy(); _hud = new Hud(cam, _root); }
+            if (_hud == null || !_hud.Alive) { _hud?.Destroy(); _hud = new Hud(cam, _root, _p.Hoops); }
             var missing = _host && Time.time - _started > PluginWarningAfter
                 ? _cars.Select(c => c.Player).Where(x => x != null && !x.IsOwner && x.GamePlayer.NetOwner != null && !_withPlugin.Contains(x.GamePlayer.NetOwner.UserID))
                     .Select(x => x.GamePlayer.Name).ToArray() : new string[0];
@@ -606,8 +659,8 @@ namespace Sideswipe
 
         void WarnWithoutHost()
         {
-            string why = _wrongVersion ? "Autoball: Der Host hat eine andere Plugin-Version."
-                : Time.time - _started > PluginWarningAfter ? "Autoball: Der Host hat das Plugin nicht." : "";
+            string why = _wrongVersion ? Title + ": Der Host hat eine andere Plugin-Version."
+                : Time.time - _started > PluginWarningAfter ? Title + ": Der Host hat das Plugin nicht." : "";
             var view = Cam(_controller);
             if (why == "" || view == null) return;
             if (_warning == null) _warning = new HudText(view.transform, "Hinweis", new Vector3(0, 2.5f, 10), 5);

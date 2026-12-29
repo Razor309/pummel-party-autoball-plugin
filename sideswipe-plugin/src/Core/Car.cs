@@ -21,6 +21,7 @@ namespace Sideswipe.Core
         public float ArmTime;               // since that jump
         public float ShotPause, ResetPause, LoosePause;
         public float SnapLeft;              // rest of a half roll
+        public float Refill;                // how much faster than normal the boost fills up, 0 = normal
         public float HoldLeft; public Vec HoldDir;   // a held jump button lifts the car for this much longer
 
         public Vec Nose => Vec.FromAngle(Angle);
@@ -146,7 +147,7 @@ namespace Sideswipe.Core
             if (inp.JumpPressed) Jump(p, ref c, inp, ref ev);
             c.Boosting = inp.Boost && c.Boost > 0f;
             if (c.Boosting) c.Boost = Math.Max(0f, c.Boost - p[P.BoostUsePerSecond] * dt);
-            else if (c.Grounded) c.Boost = Math.Min(100f, c.Boost + p[P.BoostRefillPerSecond] * dt);
+            else if (c.Grounded) c.Boost = Math.Min(100f, c.Boost + p[P.BoostRefillPerSecond] * (c.Refill > 0 ? c.Refill : 1f) * dt);
 
             if (c.HoldLeft > 0 && inp.JumpHeld && !c.Grounded) { c.Vel += c.HoldDir * (p[P.JumpHold] * Math.Min(dt, c.HoldLeft)); c.HoldLeft -= dt; }
             else c.HoldLeft = 0;
@@ -336,7 +337,7 @@ namespace Sideswipe.Core
         }
     }
 
-    /// <summary>Simple opponent, so the mode can be tried alone. Shoots red shots only.</summary>
+    /// <summary>Simple opponent for goals, so the mode can be tried alone. Shoots red shots only. For baskets see HoopBot.</summary>
     public static class Bot
     {
         public static CarInput Think(Params p, CarState c, int team, BallState ball)
