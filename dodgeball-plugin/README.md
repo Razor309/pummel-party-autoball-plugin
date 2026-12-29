@@ -2,7 +2,7 @@
 
 Minigame nach TF2 Dodgeball: Eine zielsuchende Rakete jagt einen Spieler, er schlägt sie zurück, sie wird schneller. Konzept und Herkunft aller Werte: `workplace/Konzept TF2 Dodgeball.md` im Vault.
 
-**Stand 2026-12-29:** 0.1.3, Bauschritte 1 bis 4: Rechenkern, Übergabe zwischen den Rechnern, Bots, dazu Plugin, Halle und Schulterkamera. 0.1.3 lief im Mod-Editor mit Bots und mit einem Menschen, Zurückschlagen mit der linken Maustaste ist belegt. Rechte Maustaste, Springen und Controller sind noch nicht belegt. Mit geteiltem Bild und echtem Netz lief noch nichts. Es fehlen Alarmton, roter Rand, Pfeil, Tempoanzeige, Effekte und Teams.
+**Stand 2026-12-29:** 0.2.0, Bauschritte 1 bis 5: Rechenkern, Übergabe zwischen den Rechnern, Bots, dazu Plugin, Halle, Schulterkamera, Effekte und Töne. Lief am 2026-12-29 im Mod-Editor mit 8 und mit 2 Bots fehlerfrei, Effekte auf Bildern geprüft. Klang und Lautstärke hat noch niemand beurteilt. 0.1.3 lief im Mod-Editor mit Bots und mit einem Menschen, Zurückschlagen mit der linken Maustaste ist belegt. Rechte Maustaste, Springen und Controller sind noch nicht belegt. Mit geteiltem Bild und echtem Netz lief noch nichts. Es fehlen Alarmton, roter Rand, Pfeil, Tempoanzeige und Teams.
 
 | Datei in `src/Core/` | Inhalt |
 |---|---|
@@ -16,6 +16,8 @@ Minigame nach TF2 Dodgeball: Eine zielsuchende Rakete jagt einen Spieler, er sch
 | `Bot.cs` | Bots in drei Stärken |
 | `Shoulder.cs` | Ort der Schulterkamera |
 | `Setup.cs` | Werte des Hosts an alle, Gruß der Mitspieler |
+| `Tones.cs` | alle Töne, berechnet |
+| `Shake.cs` | kurzes Wackeln der Kamera nach einer Explosion |
 
 ## Plugin
 
@@ -26,6 +28,8 @@ Minigame nach TF2 Dodgeball: Eine zielsuchende Rakete jagt einen Spieler, er sch
 | `NetBridge.cs` | Nachricht mit der festen Nummer |
 | `Controls.cs` | Taste zum Zurückschlagen |
 | `RocketLook.cs`, `View.cs` | Rakete mit Spur, Fadenkreuz und Hinweise je Teilbild |
+| `Effects.cs` | Dunst, Ring und Zacken, Explosion, dazu alle Materialien (`Paint`) |
+| `Sounds.cs` | spielt die Töne über das Tonsystem des Spiels ab |
 
 - Laufen, Springen, Umsehen, Runden, Punkte und Zuschauen macht das Spiel selbst.
 - Je Runde entsteht ein neues `World` mit der Rundennummer des Spiels. Nachrichten der Runde davor zählen dann nicht mehr.
@@ -49,8 +53,13 @@ Minigame nach TF2 Dodgeball: Eine zielsuchende Rakete jagt einen Spieler, er sch
 
 Git Bash, ändert nichts im Spielordner: `bash pruefen.sh`, einzelne Tests mit ihrem Namen dahinter.
 
+Töne ohne Spiel anhören: `dotnet tests/bin/Release/net10.0/Dodgeball.Tests.dll Toene tests/bin/toene` schreibt sie als WAV-Dateien.
+
 ## Fallen
 
+- In der Mod-Szene gibt es nur die Shader `Standard` und `Sprites/Default`. Aufhellen geht über den Sprite-Shader mit Farbe mal 16 und Deckkraft durch 16 (`Paint.Bright`).
+- `m_cameraShake` des Spiels gehört zur gemeinsamen Kamera der Spielsteuerung, nicht zur Schulterkamera. Darum rechnet `Shake.cs` selbst. Es dreht nur das Bild, die Zielrichtung merkt nichts davon, und es beachtet die Einstellung „Kamerawackeln“ des Spiels.
+- Das Spiel hat nur einen Zuhörer. `Sounds.cs` legt jeden Ton so um ihn herum, wie ihn der nächste Mensch an diesem Rechner hört.
 - Der Mod-Editor setzt im Testspiel jede Bildfolge alle Kameras auf volle Größe und hängt alle Anzeigen an seine eigene Kamera. Darum stellt `View.Show` die Kamera jedes Mal neu ein, und darum ist das geteilte Bild im Editor nicht prüfbar.
 - Das Spiel rechnet Licht einfach: Bildfarbe = Materialfarbe mal Licht. Damit lässt sich die Helligkeit der Halle vorher ausrechnen.
 

@@ -94,6 +94,15 @@ static class PatchCheck
             }
         }
 
+        // Private fields of the game that this plugin uses, and every method translated by the game's runtime: a member the game does not have shows up here.
+        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(plugin.GetType("Dodgeball.DodgeballGame").TypeHandle);
+        Check(true, "Private Felder des Spiels gefunden");
+        int prepared = 0; string bad = "";
+        foreach (var t in plugin.GetTypes().Where(t => !t.ContainsGenericParameters))
+            foreach (var m in t.GetMethods(All | BindingFlags.DeclaredOnly).Cast<MethodBase>().Concat(t.GetConstructors(All)).Where(m => !m.IsAbstract && !m.ContainsGenericParameters))
+                try { System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(m.MethodHandle); prepared++; } catch (Exception e) { bad += " " + t.Name + "." + m.Name + ": " + (e.InnerException ?? e).Message; }
+        Check(bad == "" && prepared > 100, prepared + " Methoden des Plugins passen zum Spiel" + bad);
+
         // The settings message uses reflection. Check it in the runtime of the game.
         var tuningType = plugin.GetType("Dodgeball.Core.Tuning"); var setup = plugin.GetType("Dodgeball.Core.Setup");
         object sent = Activator.CreateInstance(tuningType), got = Activator.CreateInstance(tuningType);

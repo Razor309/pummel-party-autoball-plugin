@@ -7,7 +7,7 @@ namespace Dodgeball.Core
     public enum What : byte { Launched, Targeted, Blasted, Deflected, Bounced, Out, Gone }
 
     /// <summary>Something that happened, for picture and sound. Everything happens at once on the machine of the player it concerns.</summary>
-    public struct Happened { public What Kind; public int Ball; public short Player, By; public Vec3 Pos; public float Speed; public int Deflections; }
+    public struct Happened { public What Kind; public int Ball; public short Player, By; public Vec3 Pos, Dir; public float Speed; public int Deflections; }
 
     public sealed class Slot
     {
@@ -401,6 +401,6 @@ namespace Dodgeball.Core
         }
 
         void Happen(What kind, Ball b, short player, Vec3? at = null)
-            => Events.Enqueue(new Happened { Kind = kind, Ball = b == null ? -1 : Array.IndexOf(Balls, b), Player = player, By = b?.R.By ?? -1, Pos = at ?? b?.Shown ?? new Vec3(), Speed = b?.R.Speed ?? 0, Deflections = b?.R.Deflections ?? 0 });
+            => Events.Enqueue(new Happened { Kind = kind, Ball = b == null ? -1 : Array.IndexOf(Balls, b), Player = player, By = b?.R.By ?? -1, Pos = at ?? b?.Shown ?? new Vec3(), Dir = b?.R.Dir ?? new Vec3(), Speed = b?.R.Speed ?? 0, Deflections = b?.R.Deflections ?? 0 });
     }
 }

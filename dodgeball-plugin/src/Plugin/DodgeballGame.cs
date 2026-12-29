@@ -13,6 +13,7 @@ namespace Dodgeball
     sealed class DodgeballGame : MonoBehaviour
     {
         const float SetupInterval = 1f, PluginWarningAfter = 6f, WatchAfter = 1.5f;
+        const float BeepEvery = 0.5f;
         const float Kmh = 3.6f * 0.01905f / Tuning.HU;             // the original shows its speed with 1 HU = 1.905 cm
 
         sealed class Man
@@ -30,6 +31,9 @@ namespace Dodgeball
             public float Height;              // of the player object above the feet; the game uses the middle of the body
             public float DeadSince = -1;      // dead in the game, but not by a rocket
             public float DiedAt = -1;
+            public Vector3 Throw;             // speed of the body once the game has made one
+            public readonly Shake Shake = new Shake();
+            public Vector3 Shaken;            // angles of the picture now
             public Man Watch;                 // whom the camera of an eliminated bot shows
             public bool IsBot => Player.GamePlayer.IsAI;
             public Vector3 Feet => Player.transform.position - Vector3.up * Height;
@@ -42,6 +46,7 @@ namespace Dodgeball
         static readonly AccessTools.FieldRef<MinigameController, int> RoundNumber = AccessTools.FieldRefAccess<MinigameController, int>("round");
         static readonly AccessTools.FieldRef<MinigameController, int> Rounds = AccessTools.FieldRefAccess<MinigameController, int>("rounds");
         static readonly AccessTools.FieldRef<SimpleModPlayer, bool> Spectating = AccessTools.FieldRefAccess<SimpleModPlayer, bool>("m_spectating");
+        static readonly AccessTools.FieldRef<SimpleModPlayer, GameObject> Killer = AccessTools.FieldRefAccess<SimpleModPlayer, GameObject>("m_killingObject");
 
         public static DodgeballGame Current { get; private set; }
 
@@ -49,7 +54,11 @@ namespace Dodgeball
         readonly List<Man> _men = new List<Man>();
         readonly HashSet<ushort> _withPlugin = new HashSet<ushort>();
         readonly RocketLook[] _rockets = new RocketLook[World.MaxBalls];
+        readonly float[] _nextBeep = new float[World.MaxBalls];
         SimpleModController _controller;
+        Paint _paint;
+        Effects _effects;
+        Sounds _sounds;
         Tuning _tuning;
         World _world;
         Round _round;
@@ -66,7 +75,10 @@ namespace Dodgeball
             _tuning = _host ? Plugin.ReadValues() : new Tuning();
             NetBridge.EnsureRegistered();
             _root = new GameObject("Dodgeball").transform;
-            for (int i = 0; i < _rockets.Length; i++) _rockets[i] = new RocketLook(_root);
+            _paint = new Paint();
+            for (int i = 0; i < _rockets.Length; i++) _rockets[i] = new RocketLook(_root, _paint);
+            _effects = new Effects(_root, _paint);
+            _sounds = new Sounds(() => _men.Where(m => m.Camera != null && !m.IsBot && m.Camera.TargetCamera != null).Select(m => m.Camera.TargetCamera.transform));
             Current = this;
             Plugin.Log.LogInfo($"Dodgeball laeuft in \"{modName}\" als {(_host ? "Host" : "Mitspieler")}.");
         }
@@ -75,8 +87,8 @@ namespace Dodgeball
         {
             if (Current == this) Current = null;
             foreach (var m in _men) m.View?.Destroy();
-            foreach (var r in _rockets) r?.Destroy();
             if (_root != null) Destroy(_root.gameObject);
+            _paint?.Destroy();
         }
 
         // ---------------------------------------------------------------- messages
@@ -117,6 +129,7 @@ namespace Dodgeball
             while (_world.Events.Count > 0) OnEvent(_world.Events.Dequeue());
             if (playing) Eliminate();
 
+            foreach (var m in _men) { ThrowBody(m); m.Shaken = ToUnity(m.Shake.Step(Time.deltaTime)); }
             foreach (var m in _men) { WatchOthers(m, playing); if (m.Camera != null) PlaceCamera(m.Camera); }
             Draw();
             if (Plugin.Diagnose) Diagnose();
@@ -131,6 +144,8 @@ namespace Dodgeball
             _round = _host ? new Round(_world) : null;
             foreach (var m in _men) Enter(m);
             CleanHall();
+            _effects.Clear();
+            foreach (var r in _rockets) r.Clear();
             Plugin.Log.LogInfo($"Runde {_roundNumber + 1} mit {_men.Count} Spielern.");
         }
 
@@ -145,7 +160,7 @@ namespace Dodgeball
         {
             m.Slot = _world.Add(m.Player.GamePlayer.GlobalID, m.Player.IsOwner, ToCore(m.Feet));
             m.Slot.Aim = ToCore(m.Player.transform.forward);
-            m.DeadSince = -1; m.Will = new BotInput { Aim = m.Slot.Aim };
+            m.DeadSince = -1; m.Throw = Vector3.zero; m.Will = new BotInput { Aim = m.Slot.Aim };
             m.Bot = m.IsBot && m.Slot.Mine ? new Bot(Plugin.BotSkill(m.Player.GamePlayer.Difficulty), System.Environment.TickCount * 31 + m.Slot.Id) : null;
         }
 
@@ -209,10 +224,48 @@ namespace Dodgeball
 
         void OnEvent(Happened e)
         {
+            Show(e);
             if (e.Kind == What.Out)
                 Plugin.Log.LogInfo($"{NameOf(e.Player)} raus bei {e.Speed * Kmh:0} km/h, {e.Deflections} Rueckschlaege.");
             else if (Plugin.Diagnose && e.Kind != What.Bounced)
                 Plugin.Log.LogInfo($"DIAG {e.Kind} Rakete {e.Ball} Spieler {NameOf(e.Player)} von {NameOf(e.By)} bei {e.Pos}, {e.Speed * Kmh:0} km/h, {e.Deflections} Rueckschlaege");
+        }
+
+        void Show(Happened e)
+        {
+            var at = ToUnity(e.Pos);
+            var man = _men.FirstOrDefault(m => m.Slot != null && m.Slot.Id == e.Player && m.Player != null);
+            switch (e.Kind)
+            {
+                case What.Blasted:                                           // also when it hits nothing
+                    if (man == null) return;
+                    var aim = man.Slot.Mine ? ToUnity(man.Slot.Aim).normalized : man.Player.transform.forward;
+                    var eye = man.Feet + Vector3.up * _tuning.EyeHeight;
+                    _effects.Blast(eye, aim); _sounds.Play("Stoss", eye);
+                    break;
+                case What.Deflected: _effects.Deflect(at, ColorOf(e.Player)); _sounds.Play("Rueckschlag", at); break;
+                case What.Launched:
+                    _rockets[e.Ball].Hide();                                 // the one before may have hit in the same frame, its trail must not reach here
+                    _effects.Launch(at); _sounds.Play("Start", at); _nextBeep[e.Ball] = Time.time + BeepEvery; break;
+                case What.Out:
+                    _effects.Explode(at); _sounds.Play("Explosion", at);
+                    foreach (var m in _men)
+                        if (m.Camera != null && m.Camera.TargetCamera != null)
+                            m.Shake.Hit(m == man ? 1 : Shake.At((m.Camera.TargetCamera.transform.position - at).magnitude));
+                    if (man != null) man.Throw = new Vector3(e.Dir.X, 0, e.Dir.Z).normalized * 7 + Vector3.up * 6;
+                    break;
+            }
+        }
+
+        /// The game makes the body as soon as it knows about the elimination, on other machines a little later. By itself it only lets it drop.
+        static void ThrowBody(Man m)
+        {
+            if (m.Throw == Vector3.zero || m.Player == null || !m.Player.IsDead) return;
+            var part = Killer(m.Player);                                     // without a killer the game keeps a part of the body here
+            var body = part == null ? null : part.GetComponentInParent<PlayerRagdoll>();
+            if (body != null) foreach (var limb in body.GetComponentsInChildren<Rigidbody>()) limb.velocity = m.Throw + Random.insideUnitSphere * 1.5f;
+            else if (Plugin.Diagnose) Plugin.Log.LogInfo("DIAG kein Koerper zum Wegschleudern gefunden");
+            m.Throw = Vector3.zero;
         }
 
         string NameOf(short id) { foreach (var m in _men) if (m.Slot != null && m.Slot.Id == id && m.Player != null) return m.Player.GamePlayer.Name; return id < 0 ? "niemand" : "Spieler " + id; }
@@ -327,7 +380,7 @@ namespace Dodgeball
                 }
                 var at = Shoulder.Place(ToCore(target.position - Vector3.up * m.Height), ToCore(aim), _arena, _tuning);
                 camera.TargetCamera.fieldOfView = _tuning.CameraView;
-                camera.TargetCamera.transform.parent.SetPositionAndRotation(ToUnity(at), Quaternion.LookRotation(aim));
+                camera.TargetCamera.transform.parent.SetPositionAndRotation(ToUnity(at), Quaternion.LookRotation(aim) * Quaternion.Euler(Settings.CameraShake ? m.Shaken : Vector3.zero));
                 return;
             }
         }
@@ -341,7 +394,9 @@ namespace Dodgeball
                 var at = b.Shown;
                 if (b.R.Hold == 0) at += b.R.Dir * (b.R.Speed * b.Rate * _time);        // between two steps
                 _rockets[i].Show(ToUnity(at), ToUnity(b.R.Dir), ColorOf(b.R.By));
+                if (Time.time >= _nextBeep[i]) { _nextBeep[i] = Time.time + BeepEvery; _sounds.Play("Piep", ToUnity(at)); }
             }
+            _effects.Step(Time.deltaTime);
             string warning = Warning();
             foreach (var m in _men) m.View?.Show(_controller.Playable && !m.Player.IsDead, warning);
         }

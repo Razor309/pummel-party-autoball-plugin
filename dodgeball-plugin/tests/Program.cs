@@ -22,10 +22,11 @@ static partial class Tests
     /// Arguments: names of single tests, "kurz" for all but the long ones, otherwise all.
     static int Main(string[] only)
     {
+        if (only.Length == 2 && only[0] == "Toene") { WriteSounds(only[1]); return 0; }
         foreach (var t in new Action[] { SpeedPerDeflection, WindowFromTheFront, WindowFromTheSide, OnlyTheTarget, CooldownAfterMiss, SteeringAfterwards, SteeringPad,
             SlowInCurves, FlightTimes, BodyHit, FastRocketHitsBody, HallShape, Bounces, NeverLeavesTheHall, BlindAfterBounce, FloorShot,
             FarthestInView, NeverTheThrower, TakenTargets, UpwardsIsLuck, NobodyLeft, Stalling, Retargeting, HeadStart, DuelRhythm, DuelNeedsRoom, Orbiting,
-            Messages, OnePlayerOneMachine, WindowIsTheSameAtEveryPing, HandOver, SlowedForTheOthers, SecondsAfterRelease, TwoRocketsOnePress, DeadTarget, SilentPlayer, PlayerLeaves, Cheating, LateRelease, OldRound, CameraPicture, CameraInside, SetupMessage, SetupBroken, HoldBeforeStart, RoundLaunches, SecondRocketRule, HurryAndEnd, RoundOnline, BotSkills, BotTurnsSlowly, BotThrows, BotStaysInside, BotKeepsAway, BotsAreFooled, BotRounds, SameSkillAtEveryPing, NoRocketGetsLost, TwoRocketsOnline })
+            Messages, OnePlayerOneMachine, WindowIsTheSameAtEveryPing, HandOver, SlowedForTheOthers, SecondsAfterRelease, TwoRocketsOnePress, DeadTarget, SilentPlayer, PlayerLeaves, Cheating, LateRelease, OldRound, CameraPicture, CameraInside, SetupMessage, SetupBroken, Sounds, ShakeOfTheCamera, EventsKnowTheWay, HoldBeforeStart, RoundLaunches, SecondRocketRule, HurryAndEnd, RoundOnline, BotSkills, BotTurnsSlowly, BotThrows, BotStaysInside, BotKeepsAway, BotsAreFooled, BotRounds, SameSkillAtEveryPing, NoRocketGetsLost, TwoRocketsOnline })
         {
             if (only.Length > 0 && !only.Contains(t.Method.Name) && !(only[0] == "kurz" && !Long.Contains(t.Method.Name))) continue;
             _before = _failed;

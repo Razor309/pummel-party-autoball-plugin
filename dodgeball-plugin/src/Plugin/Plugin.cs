@@ -9,7 +9,7 @@ using HarmonyLib;
 
 namespace Dodgeball
 {
-    [BepInPlugin("freizeit.dodgeball", "Dodgeball", "0.1.3")]
+    [BepInPlugin("freizeit.dodgeball", "Dodgeball", "0.2.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
