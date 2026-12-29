@@ -1,6 +1,6 @@
 # Pummel Party: Plugins
 
-BepInEx-Plugins für Pummel Party 1.14.1k. Jeder Mitspieler braucht dieselben Plugins in derselben Version.
+BepInEx-Plugins für Pummel Party 1.14.1k. Jeder Mitspieler braucht dieselben Plugins in derselben Version. Ausnahme ist die Ping-Anzeige, die braucht nur, wer sie sehen will.
 
 | Ordner | Plugin | Mod |
 |---|---|---|
@@ -9,6 +9,7 @@ BepInEx-Plugins für Pummel Party 1.14.1k. Jeder Mitspieler braucht dieselben Pl
 | `dodgeball-plugin/` | TF2 Dodgeball | `MCP_Dodgeball` |
 | `blobvolley-plugin/` | Blob-Volleyball (Blobby Volley) | `MCP_Blob_Volley` |
 | `haxball-plugin/` | Scheibenkick (HaxBall) | `MCP_Scheibenkick` |
+| `pinganzeige-plugin/` | Ping-Anzeige (Taste F8) | keine, wirkt in jeder Lobby |
 
 Die Mods dazu baut das Repo `pummel-party-minigames`. Dort liegt dieses Repo als Ordner `plugins/`.
 
@@ -34,7 +35,7 @@ Git Bash, ändert nichts im Spielordner: `bash sideswipe-plugin/pruefen.sh`, `ba
 ## Versionen
 
 - Autoball: `v0.2.0`, `v0.2.1`, `v0.3.0`, `v0.3.1` (in diesen Tags liegt Autoball noch ganz oben im Repo), `v0.3.2`, `v0.5.3` (erste Fassung mit Autokorb).
-- Weitere: `dodgeball-v0.1.3`, `blobvolley-v0.5.1`, `haxball-v0.1.3`.
+- Weitere: `dodgeball-v0.1.3`, `dodgeball-v0.2.0` (Effekte und Töne), `pinganzeige-v0.1.0`, `blobvolley-v0.5.1`, `haxball-v0.1.3`.
 - Slap Party: `slapparty-v0.3.0`, `slapparty-v0.3.1`. Ältere Fassungen wurden nicht committet.
 
 Neue Version: `<Version>` in der `.csproj` des Plugins und den Stand in seiner README anpassen, `pruefen.sh`, committen, Tag setzen (`git tag -a v0.3.2` oder `git tag -a slapparty-v0.4.0`), neu bauen. Für Autoball danach `bash sideswipe-plugin/paket.sh`.
