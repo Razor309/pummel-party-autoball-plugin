@@ -7,7 +7,7 @@ using HarmonyLib;
 namespace SlapParty
 {
     // Always after Sideswipe: both append a network message, and its number must be the same on every machine.
-    [BepInPlugin("freizeit.slapparty", "Slap Party", "0.3.0")]
+    [BepInPlugin("freizeit.slapparty", "Slap Party", "0.3.1")]
     [BepInDependency("freizeit.sideswipe", BepInDependency.DependencyFlags.SoftDependency)]
     public sealed class Plugin : BaseUnityPlugin
     {

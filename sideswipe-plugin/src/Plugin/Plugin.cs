@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace Sideswipe
 {
-    [BepInPlugin("freizeit.sideswipe", "Sideswipe", "0.3.1")]
+    [BepInPlugin("freizeit.sideswipe", "Sideswipe", "0.3.2")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;

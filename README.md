@@ -9,14 +9,26 @@ BepInEx-Plugins für Pummel Party 1.14.1k. Jeder Mitspieler braucht dieselben Pl
 
 Die Mods dazu baut das Repo `pummel-party-minigames`. Dort liegt dieses Repo als Ordner `plugins/`.
 
+## Nachrichtennummern
+
+Online erkennt das Spiel eine Nachricht nur an ihrer Nummer, sie muss bei allen Mitspielern gleich sein. Deshalb hat jedes Plugin eine feste Nummer in `NetBridge.cs`, unabhängig davon, welche Plugins sonst geladen sind:
+
+| Nummer | Verwendung |
+|---|---|
+| 0 bis 6 | das Spiel selbst (1.14.1k) |
+| 40 | Autoball ab 0.3.2 |
+| 41 | Slap Party ab 0.3.1 |
+
+Ein neues Plugin nimmt die nächste freie Nummer. Ältere Fassungen nahmen einfach den nächsten freien Platz und passen online nicht zu den neuen.
+
 ## Bauen und prüfen
 
 Git Bash, ändert nichts im Spielordner: `bash sideswipe-plugin/pruefen.sh`, `bash slapparty-plugin/pruefen.sh`
 
 ## Versionen
 
-- Autoball: `v0.2.0`, `v0.2.1`, `v0.3.0`, `v0.3.1`. In diesen Tags liegt Autoball noch ganz oben im Repo.
-- Slap Party: `slapparty-v0.3.0`. Ältere Fassungen wurden nicht committet.
+- Autoball: `v0.2.0`, `v0.2.1`, `v0.3.0`, `v0.3.1` (in diesen Tags liegt Autoball noch ganz oben im Repo), `v0.3.2`.
+- Slap Party: `slapparty-v0.3.0`, `slapparty-v0.3.1`. Ältere Fassungen wurden nicht committet.
 
 Neue Version: `<Version>` in der `.csproj` des Plugins und den Stand in seiner README anpassen, `pruefen.sh`, committen, Tag setzen (`git tag -a v0.3.2` oder `git tag -a slapparty-v0.4.0`), neu bauen. Für Autoball danach `bash sideswipe-plugin/paket.sh`.
 

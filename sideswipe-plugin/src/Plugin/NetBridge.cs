@@ -6,11 +6,20 @@ using ZP.Net;
 
 namespace Sideswipe
 {
-    /// <summary>Adds one message type of our own to the game's network layer. It is appended to the list of
+    /// <summary>Adds one message type of our own to the game's network layer. It goes behind the list of
     /// SimpleModController, so all existing ids stay the same. A player without the plugin only gets a log warning.</summary>
     static class NetBridge
     {
         const string Name = "SideswipeNet";
+
+        /// The game sends only this number. It must be the same for all players, whatever other plugins they have:
+        /// Autoball 40, Slap Party 41, a new plugin takes the next one. The game itself uses 0 to 6 (1.14.1k).
+        const byte Number = 40;
+
+        /// Free places up to our number. They must not stay empty: the game would crash on a message for them.
+        /// Same text in all our plugins, so that each one finds its place whichever is loaded first.
+        const string Gap = "PluginLuecke";
+
         static readonly AccessTools.FieldRef<NetObjectManager, Dictionary<ushort, NetTypeDefinition>> Types =
             AccessTools.FieldRefAccess<NetObjectManager, Dictionary<ushort, NetTypeDefinition>>("net_type_definitions");
 
@@ -27,20 +36,31 @@ namespace Sideswipe
             foreach (var def in Types(manager).Values)
             {
                 if (def.object_type != typeof(SimpleModController) || def.rpc_string_table.ContainsKey(Name)) continue;
-                int id = def.rpc_id_table.Length;
-                if (id >= 255) { Plugin.Log.LogError("Kein Platz fuer eine weitere Nachricht."); return; }
-
-                var method = typeof(NetBridge).GetMethod(nameof(Receive), BindingFlags.Static | BindingFlags.NonPublic);
-                var rpc = new NetRPCDefinition(Name, (byte)id, method, new[] { NetRPCType.ARRAY_BYTE }, new[] { true },
-                    true, 4, false, NetRPCSecurity.ALL, NetRPCSecurity.ALL);
                 var table = def.rpc_id_table;
-                Array.Resize(ref table, id + 1);
-                table[id] = rpc;
+                int used = table.Length;
+                if (used <= Number)
+                {
+                    Array.Resize(ref table, Number + 1);
+                    for (int i = used; i < Number; i++) table[i] = Message(Gap, i, nameof(Ignore));
+                }
+                else if (table[Number] != null && table[Number].MethodName != Gap)
+                {
+                    Plugin.Log.LogError($"Nummer {Number} gehoert schon \"{table[Number].MethodName}\", online geht so nicht.");
+                    continue;
+                }
+                var rpc = Message(Name, Number, nameof(Receive));
+                table[Number] = rpc;
                 def.rpc_id_table = table;
                 def.rpc_string_table.Add(Name, rpc);
-                Plugin.Log.LogInfo($"Nachricht angemeldet (Nummer {id}).");
+                Plugin.Log.LogInfo($"Nachricht angemeldet (Nummer {Number}).");
             }
         }
+
+        static NetRPCDefinition Message(string name, int number, string method) =>
+            new NetRPCDefinition(name, (byte)number, typeof(NetBridge).GetMethod(method, BindingFlags.Static | BindingFlags.NonPublic),
+                new[] { NetRPCType.ARRAY_BYTE }, new[] { true }, true, 4, false, NetRPCSecurity.ALL, NetRPCSecurity.ALL);
+
+        static void Ignore(NetPlayer sender, byte[] data) { }
 
         public static void Send(SimpleModController c, NetRPCDelivery how, byte[] data)
         {
