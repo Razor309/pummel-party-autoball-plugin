@@ -57,7 +57,7 @@ namespace Dodgeball
 
         const float BoltSeconds = 0.4f;                             // in the original visible for more than 0.3 s
         readonly Transform _root;
-        readonly ParticleSystem _puffs, _glows, _sparks, _rings;
+        readonly ParticleSystem _puffs, _glows, _sparks, _rings, _flatRings;
         readonly Bolt[] _bolts = new Bolt[12];
         int _next;
 
@@ -68,6 +68,8 @@ namespace Dodgeball
             _puffs = System(_root, "Dunst", paint.Puff, 0.5f, 1);
             _glows = System(_root, "Leuchten", paint.Glow, 0.8f, 1);
             _rings = System(_root, "Ringe", paint.Ring, 0.15f, 1);
+            _flatRings = System(_root, "Flache Ringe", paint.Ring, 0.15f, 1);
+            _flatRings.GetComponent<ParticleSystemRenderer>().renderMode = ParticleSystemRenderMode.HorizontalBillboard;
             _sparks = System(_root, "Funken", paint.Glow, 1, 0.3f);
             var main = _sparks.main; main.gravityModifier = 0.8f;
             var look = _sparks.GetComponent<ParticleSystemRenderer>();
@@ -144,7 +146,7 @@ namespace Dodgeball
         {
             Emit(_glows, at, Vector3.zero, 5, 0.18f, new Color(1, 0.75f, 0.4f));
             Emit(_glows, at, Vector3.zero, 4, 0.45f, new Color(1, 0.45f, 0.1f));
-            Emit(_rings, at, Vector3.zero, 6, 0.4f, new Color(1, 0.55f, 0.2f));
+            Emit(_flatRings, new Vector3(at.x, Mathf.Max(at.y, 0.2f), at.z), Vector3.zero, 6, 0.4f, new Color(1, 0.55f, 0.2f));      // lies flat like in the original, an upright one is cut off by the floor
             for (int i = 0; i < 16; i++)                             // smoke first, the fire covers it
                 Emit(_puffs, at + Random.insideUnitSphere * 0.5f, Random.onUnitSphere * Random.Range(0.6f, 2f) + Vector3.up * 0.8f, Random.Range(1.3f, 2.2f), Random.Range(0.6f, 1.1f), new Color(0.2f, 0.12f, 0.09f, 0.55f));
             for (int i = 0; i < 26; i++)
@@ -173,7 +175,7 @@ namespace Dodgeball
 
         public void Clear()
         {
-            foreach (var s in new[] { _puffs, _glows, _sparks, _rings }) s.Clear();
+            foreach (var s in new[] { _puffs, _glows, _sparks, _rings, _flatRings }) s.Clear();
             foreach (var b in _bolts) { b.Age = 9; b.Line.enabled = false; }
         }
     }

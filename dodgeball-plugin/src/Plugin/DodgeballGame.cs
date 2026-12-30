@@ -14,6 +14,7 @@ namespace Dodgeball
     {
         const float SetupInterval = 1f, PluginWarningAfter = 6f, WatchAfter = 1.5f;
         const float BeepEvery = 0.5f;
+        const float AboveHead = 0.35f;                              // the figures wear hats
         const float Kmh = 3.6f * 0.01905f / Tuning.HU;             // the original shows its speed with 1 HU = 1.905 cm
 
         sealed class Man
@@ -33,6 +34,7 @@ namespace Dodgeball
             public float DiedAt = -1;
             public Vector3 Throw;             // speed of the body once the game has made one
             public readonly Shake Shake = new Shake();
+            public readonly Edge Edge = new Edge();
             public Vector3 Shaken;            // angles of the picture now
             public Man Watch;                 // whom the camera of an eliminated bot shows
             public bool IsBot => Player.GamePlayer.IsAI;
@@ -55,6 +57,8 @@ namespace Dodgeball
         readonly HashSet<ushort> _withPlugin = new HashSet<ushort>();
         readonly RocketLook[] _rockets = new RocketLook[World.MaxBalls];
         readonly float[] _nextBeep = new float[World.MaxBalls];
+        readonly News _news = new News();
+        readonly Vector3[] _drawnAt = new Vector3[World.MaxBalls];
         SimpleModController _controller;
         Paint _paint;
         Effects _effects;
@@ -128,6 +132,7 @@ namespace Dodgeball
             while (_time >= Tuning.Tick) { _time -= Tuning.Tick; _round?.Step(); _world.Step(Press); }
             while (_world.Events.Count > 0) OnEvent(_world.Events.Dequeue());
             if (playing) Eliminate();
+            if (playing && _round != null && _round.Over && _world.Slots.Count(s => s.Alive) > 1) _controller.TimeRemaining = 0;    // RoundEnd was set shorter than the clock of the game
 
             foreach (var m in _men) { ThrowBody(m); m.Shaken = ToUnity(m.Shake.Step(Time.deltaTime)); }
             foreach (var m in _men) { WatchOthers(m, playing); if (m.Camera != null) PlaceCamera(m.Camera); }
@@ -226,7 +231,10 @@ namespace Dodgeball
         {
             Show(e);
             if (e.Kind == What.Out)
-                Plugin.Log.LogInfo($"{NameOf(e.Player)} raus bei {e.Speed * Kmh:0} km/h, {e.Deflections} Rueckschlaege.");
+            {
+                _news.Add($"{Colored(e.Player)} raus{(e.By < 0 ? "" : " durch " + Colored(e.By))} ({e.Speed * Kmh:0} km/h | {e.Deflections} {(e.Deflections == 1 ? "Rückschlag" : "Rückschläge")})");
+                Plugin.Log.LogInfo($"{NameOf(e.Player)} raus durch {NameOf(e.By)} bei {e.Speed * Kmh:0} km/h, {e.Deflections} Rueckschlaege.");
+            }
             else if (Plugin.Diagnose && e.Kind != What.Bounced)
                 Plugin.Log.LogInfo($"DIAG {e.Kind} Rakete {e.Ball} Spieler {NameOf(e.Player)} von {NameOf(e.By)} bei {e.Pos}, {e.Speed * Kmh:0} km/h, {e.Deflections} Rueckschlaege");
         }
@@ -247,6 +255,12 @@ namespace Dodgeball
                 case What.Launched:
                     _rockets[e.Ball].Hide();                                 // the one before may have hit in the same frame, its trail must not reach here
                     _effects.Launch(at); _sounds.Play("Start", at); _nextBeep[e.Ball] = Time.time + BeepEvery; break;
+                case What.Targeted:                                          // he alone hears it
+                    if (man == null || man.Camera == null || !man.Slot.Alive || man.Player.IsDead) return;
+                    man.Edge.Flash();
+                    int place = PlaceAtScreen(man);
+                    if (place >= 0) _sounds.Alarm(place);
+                    break;
                 case What.Out:
                     _effects.Explode(at); _sounds.Play("Explosion", at);
                     foreach (var m in _men)
@@ -255,6 +269,14 @@ namespace Dodgeball
                     if (man != null) man.Throw = new Vector3(e.Dir.X, 0, e.Dir.Z).normalized * 7 + Vector3.up * 6;
                     break;
             }
+        }
+
+        /// Which of the people at this machine he is, each has his own pitch. -1: nobody listens for him.
+        int PlaceAtScreen(Man man)
+        {
+            var people = _men.Where(m => m.Camera != null && !m.IsBot).ToList();
+            if (people.Count > 0) return people.IndexOf(man);
+            return man == _men.LastOrDefault(m => m.Camera != null) ? 0 : -1;       // only bots: the picture shows the last one
         }
 
         /// The game makes the body as soon as it knows about the elimination, on other machines a little later. By itself it only lets it drop.
@@ -269,6 +291,11 @@ namespace Dodgeball
         }
 
         string NameOf(short id) { foreach (var m in _men) if (m.Slot != null && m.Slot.Id == id && m.Player != null) return m.Player.GamePlayer.Name; return id < 0 ? "niemand" : "Spieler " + id; }
+
+        /// noparse: a name may contain anything.
+        string Colored(short id) => $"<color=#{ColorUtility.ToHtmlStringRGB(Readable(ColorOf(id)))}><noparse>{NameOf(id)}</noparse></color>";
+
+        static Color Readable(Color c) { var r = News.Readable(new Vec3(c.r, c.g, c.b)); return new Color(r.X, r.Y, r.Z); }
 
         // ---------------------------------------------------------------- players
 
@@ -393,12 +420,48 @@ namespace Dodgeball
                 if (!b.Active) { _rockets[i].Hide(); continue; }
                 var at = b.Shown;
                 if (b.R.Hold == 0) at += b.R.Dir * (b.R.Speed * b.Rate * _time);        // between two steps
-                _rockets[i].Show(ToUnity(at), ToUnity(b.R.Dir), ColorOf(b.R.By));
-                if (Time.time >= _nextBeep[i]) { _nextBeep[i] = Time.time + BeepEvery; _sounds.Play("Piep", ToUnity(at)); }
+                _drawnAt[i] = ToUnity(at);
+                _rockets[i].Show(_drawnAt[i], ToUnity(b.R.Dir), ColorOf(b.R.By));
+                if (Time.time >= _nextBeep[i]) { _nextBeep[i] = Time.time + BeepEvery; _sounds.Play("Piep", _drawnAt[i]); }
             }
-            _effects.Step(Time.deltaTime);
+            _effects.Step(Time.deltaTime); _news.Step(Time.deltaTime);
             string warning = Warning();
-            foreach (var m in _men) m.View?.Show(_controller.Playable && !m.Player.IsDead, warning);
+            foreach (var m in _men) if (m.View != null) ShowTo(m, warning);
+        }
+
+        void ShowTo(Man m, string warning)
+        {
+            bool alive = _controller.Playable && !m.Player.IsDead && m.Slot.Alive, both = _world.Balls.All(b => b.Active);
+            string speed = "";
+            foreach (var b in _world.Balls)
+            {
+                if (!b.Active) continue;
+                string line = $"Tempo: {b.R.Speed * Kmh:0} km/h | Rückschläge: {b.R.Deflections}";       // like the original
+                if (both && alive && b.R.Target == m.Slot.Id) line = "<color=#FF5A46>" + line + "</color>";    // which of the two is his
+                speed += speed == "" ? line : "\n" + line;
+            }
+            m.View.Show(alive, warning, m.Edge.Step(alive && _world.Balls.Any(b => b.Active && b.R.Target == m.Slot.Id), Time.deltaTime), speed, _news.Text);
+            for (int i = 0; i < _world.Balls.Length; i++)
+            {
+                var b = _world.Balls[i];
+                m.View.Point(i, alive && b.Active, _drawnAt[i], b.R.Target == m.Slot.Id, (_drawnAt[i] - m.Feet).magnitude);
+                m.View.Mark(i, alive && b.Active ? HeadOf(Next(b, m)) : null);
+            }
+        }
+
+        /// Whose head gets the mark in the picture of this player. While he is hunted, and until his deflected rocket flies on: whoever it will
+        /// probably hunt next. While a new rocket still waits: whoever it is going to hunt, everybody may see that. Otherwise nobody.
+        short Next(Ball b, Man m)
+        {
+            bool his = b.R.Target == m.Slot.Id || b.R.Target < 0 && b.R.By == m.Slot.Id;
+            if (his) return Plugin.Preview ? _world.Likely(b, m.Slot) : (short)-1;
+            return b.R.Hold > 0 ? b.R.Target : (short)-1;
+        }
+
+        Vector3? HeadOf(short id)
+        {
+            foreach (var m in _men) if (id >= 0 && m.Slot.Id == id && m.Player != null) return m.Feet + Vector3.up * (_tuning.BodyHeight + AboveHead);
+            return null;
         }
 
         Color ColorOf(short id) { foreach (var m in _men) if (m.Slot.Id == id) return new Color(m.Color.r, m.Color.g, m.Color.b, 1); return Color.white; }

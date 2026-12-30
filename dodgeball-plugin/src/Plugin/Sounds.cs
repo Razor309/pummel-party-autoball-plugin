@@ -23,6 +23,7 @@ namespace Dodgeball
             if (Known.Count > 0 && Known.Values.All(t => t.Clip != null)) return;
             Add("Stoss", Tones.Blast(), 0.55f, 5, 45); Add("Rueckschlag", Tones.Deflect(), 0.9f, 8, 75); Add("Explosion", Tones.Explosion(), 1, 12, 95);
             Add("Start", Tones.Launch(), 0.8f, 12, 90); Add("Piep", Tones.Beep(), 0.4f, 3, 40);
+            for (int i = 0; i < 8; i++) Add("Alarm" + i, Tones.Alarm(i), 0.5f, 0, 0);
         }
 
         static void Add(string name, float[] data, float volume, float near, float far)
@@ -30,6 +31,15 @@ namespace Dodgeball
             var clip = AudioClip.Create("Dodgeball " + name, data.Length, 1, Tones.Rate, false);
             clip.SetData(data, 0);
             Known[name] = new Tone { Clip = clip, Volume = volume, Near = near, Far = far };
+        }
+
+        /// place: which of the people at this machine is hunted, 0 to 7. Sounds in the head, not in the hall.
+        public void Alarm(int place)
+        {
+            string name = "Alarm" + place % 8;
+            if (Plugin.Diagnose) Plugin.Log.LogInfo("DIAG Ton " + name);
+            try { AudioSystem.PlayOneShot(Known[name].Clip, Known[name].Volume); }
+            catch (Exception e) { Plugin.Log.LogWarning("Alarm nicht abgespielt: " + e.Message); }
         }
 
         public void Play(string name, Vector3 at)

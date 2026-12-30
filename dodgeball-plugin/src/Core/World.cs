@@ -358,8 +358,13 @@ namespace Dodgeball.Core
 
         ICollection<short> Hunted(Ball except) => Balls.Where(o => o != except && o.Active && o.R.Target >= 0).Select(o => o.R.Target).ToList();
 
-        short Next(Ball b, Vec3 pos, Vec3 aim)
-            => Targeting.Pick(pos, aim, b.R.By, Slots.Where(s => s.Alive).Select(s => new Candidate { Id = s.Id, Feet = s.Feet }).ToList(), Hunted(b), _random, T);
+        short Next(Ball b, Vec3 pos, Vec3 aim) => Pick(b, b.R.By, pos, aim, _random);
+
+        short Pick(Ball b, short thrower, Vec3 pos, Vec3 aim, Random random)
+            => Targeting.Pick(pos, aim, thrower, Slots.Where(s => s.Alive).Select(s => new Candidate { Id = s.Id, Feet = s.Feet }).ToList(), Hunted(b), random, T);
+
+        /// <summary>Whom this rocket would hunt if this player released it now. Luck only decides between equals, so this is nearly always right.</summary>
+        public short Likely(Ball b, Slot by) => Pick(b, by.Id, Flight.Eye(by.Feet, T), by.Aim, null);
 
         void Throw(Ball b, Vec3 pos, Vec3 aim)
         {

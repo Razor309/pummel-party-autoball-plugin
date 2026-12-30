@@ -68,7 +68,18 @@ namespace Dodgeball.Core
             return Make(0.7, t => fire.Next(500 + 1300 * Math.Exp(-7 * t), 0.8) * Clamp01(t * 40) * Math.Exp(-5.5 * t) + 0.5 * Sin(95 * t - 25 * t * t) * Math.Exp(-9 * t));
         }
 
-        /// The rocket beeps while it flies. Higher than the alarm of step 6 (860 Hz), so that the two cannot be mixed up.
+        /// Pitches of the alarm. The first is the one of the original, the others are far enough away to tell the players at one machine apart.
+        static readonly double[] Alarms = { 523, 659, 415, 831, 330, 1047, 262, 208 };
+        public static double AlarmHz(int place) => Alarms[place % Alarms.Length];
+
+        /// The rocket has chosen this player. As measured in the original: struck like a bell, then a pure tone that falls evenly to nothing.
+        public static float[] Alarm(int place)
+        {
+            double hz = AlarmHz(place);
+            return Make(0.42, t => Sin(hz * t) * (1 - t / 0.42) + 0.2 * Sin(3490 * t) * Math.Exp(-70 * t));
+        }
+
+        /// The rocket beeps while it flies. Higher and much shorter than the alarm, so that the two cannot be mixed up.
         public static float[] Beep() => Make(0.08, t => (Sin(1250 * t) + 0.25 * Sin(2500 * t)) * Math.Exp(-38 * t));
     }
 }

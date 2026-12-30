@@ -4,7 +4,7 @@
     <TargetFramework>net472</TargetFramework>
     <AssemblyName>Dodgeball.Plugin</AssemblyName>
     <RootNamespace>Dodgeball</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.4.2</Version>
     <Managed>$(GameDir)\PummelParty_Data\Managed</Managed>
     <FrameworkPathOverride>$(Managed)</FrameworkPathOverride>
     <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>

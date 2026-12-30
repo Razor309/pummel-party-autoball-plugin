@@ -12,7 +12,7 @@ static partial class Tests
 
     static void Sounds()
     {
-        foreach (var (name, d, seconds) in new[] { ("Stoss", Tones.Blast(), 0.45), ("Rueckschlag", Tones.Deflect(), 0.45), ("Explosion", Tones.Explosion(), 1.1), ("Start", Tones.Launch(), 0.7), ("Piep", Tones.Beep(), 0.08) })
+        foreach (var (name, d, seconds) in new[] { ("Stoss", Tones.Blast(), 0.45), ("Rueckschlag", Tones.Deflect(), 0.45), ("Explosion", Tones.Explosion(), 1.1), ("Start", Tones.Launch(), 0.7), ("Piep", Tones.Beep(), 0.08), ("Alarm", Tones.Alarm(0), 0.42) })
         {
             Near(d.Length / (float)Tones.Rate, (float)seconds, 0.01f, name + ": Laenge");
             Check(d.All(x => !float.IsNaN(x) && Math.Abs(x) <= 1), name + ": uebersteuert"); Near(d.Max(x => Math.Abs(x)), 0.9f, 0.01f, name + ": lauteste Stelle");
@@ -20,7 +20,7 @@ static partial class Tests
             Check(Loud(d, 0.75, 1) < 0.5 * Loud(d, 0, 0.5), name + ": klingt nicht aus");
             double mean = d.Average(); Check(Math.Abs(mean) < 0.03, name + ": verschoben " + mean);
         }
-        var beep = Tones.Beep(); Check(Part(beep, 1250) > 4 * Part(beep, 860), "Piepen der Rakete ist mit dem Alarm (860 Hz) zu verwechseln");
+        var beep = Tones.Beep(); Check(Part(beep, 1250) > 4 * Part(beep, 523), "Piepen der Rakete ist mit dem Alarm zu verwechseln");
         // Measured in V1 at 40.23 s: full after 0.03 s, holds for 0.17 s, a quarter after another 0.18 s; even between 0.6 and 5 kHz.
         var b = Tones.Blast(); double At(double t) => Loud(b, (t - 0.02) / 0.45, (t + 0.02) / 0.45);
         Check(At(0.16) > 0.7 * At(0.06), "Stoss haelt nicht: " + At(0.16) / At(0.06)); double end = At(0.36) / At(0.1); Check(end > 0.12 && end < 0.4, "Stoss klingt falsch aus: " + end);
@@ -33,7 +33,7 @@ static partial class Tests
     static void WriteSounds(string folder)
     {
         System.IO.Directory.CreateDirectory(folder);
-        foreach (var (name, d) in new[] { ("Stoss", Tones.Blast()), ("Rueckschlag", Tones.Deflect()), ("Explosion", Tones.Explosion()), ("Start", Tones.Launch()), ("Piep", Tones.Beep()) })
+        foreach (var (name, d) in new[] { ("Stoss", Tones.Blast()), ("Rueckschlag", Tones.Deflect()), ("Explosion", Tones.Explosion()), ("Start", Tones.Launch()), ("Piep", Tones.Beep()), ("Alarm1", Tones.Alarm(0)), ("Alarm2", Tones.Alarm(1)), ("Alarm3", Tones.Alarm(2)), ("Alarm4", Tones.Alarm(3)) })
         {
             using var w = new System.IO.BinaryWriter(System.IO.File.Create(System.IO.Path.Combine(folder, name + ".wav")));
             void Text(string s) => w.Write(System.Text.Encoding.ASCII.GetBytes(s));

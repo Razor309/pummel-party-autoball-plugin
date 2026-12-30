@@ -9,13 +9,14 @@ using HarmonyLib;
 
 namespace Dodgeball
 {
-    [BepInPlugin("freizeit.dodgeball", "Dodgeball", "0.2.0")]
+    [BepInPlugin("freizeit.dodgeball", "Dodgeball", "0.4.2")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
-        static ConfigEntry<bool> _enabled, _diagnose;
+        static ConfigEntry<bool> _enabled, _diagnose, _preview;
         static ConfigEntry<string> _modName, _bots;
         static readonly List<(FieldInfo Field, ConfigEntryBase Entry)> Values = new List<(FieldInfo, ConfigEntryBase)>();
+        internal static bool Preview => _preview.Value;
         internal static bool Diagnose => _diagnose.Value;
 
         void Awake()
@@ -24,6 +25,7 @@ namespace Dodgeball
             _enabled = Config.Bind("Allgemein", "Aktiv", true, "Plugin ein- oder ausschalten (wirkt nach Neustart)");
             _modName = Config.Bind("Allgemein", "ModName", "MCP_Dodgeball", "Das Plugin greift nur in Minigame-Mods ein, deren Name so beginnt");
             _bots = Config.Bind("Allgemein", "Botstaerke", "Spiel", "Spiel = Schwierigkeit aus der Lobby, sonst Leicht, Mittel oder Schwer");
+            _preview = Config.Bind("Allgemein", "Zielvorschau", true, "Kleine Markierung ueber dem, den die Rakete nach deinem Schlag voraussichtlich jagt. Gilt nur fuer deinen Bildschirm");
             _diagnose = Config.Bind("Allgemein", "Diagnose", false, "Schreibt jedes Ereignis der Raketen, jeden Druck zum Zurueckschlagen und die Kamera ins Log, nur zur Fehlersuche");
             Controls.Bind(Config);
             BindValues();
