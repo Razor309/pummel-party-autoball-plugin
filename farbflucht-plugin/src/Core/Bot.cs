@@ -9,7 +9,7 @@ namespace Farbflucht.Core
         public const int Ahead = 90, Tries = 160;
         const int ThinkSteps = 12;
 
-        readonly Random _rnd;
+        readonly Random _rnd, _fist;                 // two of them, so slaps do not change what a bot thinks about its way
         readonly int _delay;
         readonly double _slip;
         sbyte[] _dir = new sbyte[Ahead], _bestDir = new sbyte[Ahead]; bool[] _jump = new bool[Ahead], _bestJump = new bool[Ahead];
@@ -17,12 +17,13 @@ namespace Farbflucht.Core
         readonly Front[] _fronts = new Front[Ahead]; readonly double[] _lefts = new double[Ahead];
         int _at, _tried = -1, _pick;                 // _tried < 0: not thinking
         int _thoughtSteps;
-        double _next, _best, _from;
+        double _next, _best, _from, _calm;           // _calm: no slap before
+        readonly double _pause, _react;
         Runner _start;
 
         public Bot(int seed, Params p, double t)
         {
-            _rnd = new Random(seed);
+            _rnd = new Random(seed); _fist = new Random(seed ^ 0x5A5A); _pause = p[P.BotSlapPause]; _react = p[P.BotReaction]; _calm = t + _pause * _fist.NextDouble();
             _delay = Math.Min(Ahead - 1, (int)(p[P.BotReaction] / Sim.Dt + 1e-6)); _slip = p[P.BotSlip];
             _next = t + .1 + .35 * _rnd.NextDouble();         // stands still until the first plan is ready
         }
@@ -40,6 +41,42 @@ namespace Farbflucht.Core
             }
             dir = _at < Ahead ? _dir[_at] : 1;
             jump = _at < Ahead && _jump[_at]; _at++;
+        }
+
+        /// <summary>It has been thrown off its way: think anew at once.</summary>
+        public void Startle() { _tried = -1; _next = 0; }
+
+        /// <summary>Slaps somebody who is close enough, if it would survive that itself. Call after Think.</summary>
+        public Slap Strike(Sim sim, IRace race, int me, in Keys keys, double lead)
+        {
+            double t = race.Time; var r = race.Runners[me];
+            if (_pause <= 0 || t < _calm || r.Stun > 0 || r.Rest > 0 || r.Slap != Slap.None) return Slap.None;
+            int face = keys.Dir != 0 ? Math.Sign(keys.Dir) : r.Face; var how = Slap.None;
+            for (int o = 0; o < race.Runners.Length && how == Slap.None; o++)
+            {
+                if (o == me || !race.Runners[o].Alive) continue;
+                race.Seen(o, out double x, out double y);
+                if (Sim.Reaches(Slap.Side, face, r.X, r.Y, x, y)) how = Slap.Side;
+                else if (!r.Grounded && y < r.Y - .3 && Sim.Reaches(Slap.Down, face, r.X, r.Y, x, y)) how = Slap.Down;
+                else if (Sim.Reaches(Slap.Up, face, r.X, r.Y, x, y)) how = Slap.Up;
+            }
+            if (how == Slap.None || _fist.NextDouble() > Sim.Dt / _react) return Slap.None;      // takes about its reaction time to notice
+            if (!Survives(sim, r, keys, how, t, race.Left, lead)) { _calm = t + .3; return Slap.None; }
+            _calm = t + _pause * (.6 + .8 * _fist.NextDouble()); Startle();
+            return how;
+        }
+
+        /// Goes on with its plan for a second and looks whether the slap throws it into the abyss.
+        bool Survives(Sim sim, Runner r, in Keys now, Slap how, double t, double left, double lead)
+        {
+            for (int q = 0; q < 60 && r.Alive; q++)
+            {
+                int o = _at - 1 + q; double at = t + q * Sim.Dt; var front = Front.At(at, sim.Par);
+                if (q == 0) sim.Step(ref r, now.Dir, now.Jump, at, front, left, how);
+                else sim.Step(ref r, o < Ahead ? _dir[o] : 1, o < Ahead && _jump[o], at, front, left);
+                left = sim.Follow(left, lead);
+            }
+            return r.Alive && r.Y > -.5;
         }
 
         void Begin(Sim sim, in Runner me, double t, double left, double lead)

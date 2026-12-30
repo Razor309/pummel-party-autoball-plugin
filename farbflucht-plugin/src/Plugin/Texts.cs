@@ -4,6 +4,16 @@ namespace Farbflucht
     static class Texts
     {
         public static bool English;
+
+        /// <summary>"auto" = the language the game is set to.</summary>
+        public static void Choose(string setting)
+        {
+            if (setting != "auto") { English = setting == "en"; return; }
+            string code = null;
+            try { code = I2.Loc.LocalizationManager.CurrentLanguageCode; } catch (System.Exception e) { Plugin.Log.LogWarning("Sprache des Spiels nicht erkannt: " + e.Message); }
+            English = string.IsNullOrEmpty(code) ? UnityEngine.Application.systemLanguage != UnityEngine.SystemLanguage.German : !code.StartsWith("de", System.StringComparison.OrdinalIgnoreCase);
+        }
+
         static string Of(string de, string en) => English ? en : de;
 
         public static string Title => Of("Farbflucht", "Colour Escape");

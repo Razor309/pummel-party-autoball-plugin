@@ -11,7 +11,7 @@ namespace Farbflucht
     {
         static readonly List<Object> Owned = new List<Object>();
         static Shader _shader;
-        static Texture2D _disc, _ring, _edge;
+        static Texture2D _disc, _edge;
         static TMP_FontAsset _font;
 
         /// <summary>Meshes, textures and materials do not disappear together with their objects.</summary>
@@ -20,7 +20,7 @@ namespace Farbflucht
         {
             foreach (var o in Owned) if (o != null) Object.Destroy(o);
             Owned.Clear();
-            _disc = _ring = _edge = null;         // they only disappear at the end of the frame, a new course must not use them
+            _disc = _edge = null;         // they only disappear at the end of the frame, a new course must not use them
         }
 
         public static Color Rgb(int hex, float a = 1) => new Color((hex >> 16 & 255) / 255f, (hex >> 8 & 255) / 255f, (hex & 255) / 255f, a);
@@ -48,8 +48,6 @@ namespace Farbflucht
         static Color White(float a) => new Color(1, 1, 1, Mathf.Clamp01(a));
 
         public static Texture2D Disc => _disc != null ? _disc : _disc = Paint("Scheibe", 256, (x, y) => White((0.985f - Mathf.Sqrt(x * x + y * y)) * 90), false);
-        /// A thin ring.
-        public static Texture2D Ring => _ring != null ? _ring : _ring = Paint("Ring", 256, (x, y) => { float r = Mathf.Sqrt(x * x + y * y); return White(Mathf.Min((0.985f - r) * 90, (r - 0.885f) * 90)); }, false);
 
         /// For lines: soft at both long edges. The game does not smooth edges, so circle and nets would look like stairs.
         static Texture2D Edge => _edge != null ? _edge : _edge = Paint("Linie", 64, (x, y) => White((1 - Mathf.Abs(y)) / (2 * Soft)), false);
@@ -106,6 +104,35 @@ namespace Farbflucht
                 t[k] = a; t[k + 1] = b; t[k + 2] = b + 1; t[k + 3] = a; t[k + 4] = b + 1; t[k + 5] = a + 1;
             }
             return Build(parent, name, v, uv, t, Edge, c, order);
+        }
+
+        /// <summary>A shape of rows, each from a to b, that is cut anew in every picture.</summary>
+        public sealed class Strip
+        {
+            readonly Mesh _mesh; readonly Vector3[] _v; readonly Vector2[] _uv; public readonly Renderer Look;
+
+            public Strip(Transform parent, string name, int most, Color c, int order, float z, Bounds bounds, Texture tex = null)
+            {
+                _v = new Vector3[2 * most]; _uv = new Vector2[2 * most]; var t = new int[6 * (most - 1)];
+                for (int i = 0; i < most - 1; i++) { int a = 2 * i, k = 6 * i; t[k] = a; t[k + 1] = a + 2; t[k + 2] = a + 3; t[k + 3] = a; t[k + 4] = a + 3; t[k + 5] = a + 1; }
+                Look = Build(parent, name, _v, _uv, t, tex, c, order); Look.transform.localPosition = new Vector3(0, 0, z);
+                _mesh = Look.GetComponent<MeshFilter>().sharedMesh; _mesh.MarkDynamic(); _mesh.bounds = bounds;
+            }
+
+            /// The picture on it lies still in the course: u = (x - ux) * su, v = (y - uy) * sv.
+            public void Set(int rows, double[] y, double[] a, double[] b, double ux, double su, double uy, double sv)
+            {
+                for (int i = 0; i < _v.Length / 2; i++)
+                {
+                    int r = Mathf.Min(i, rows - 1); float v = (float)((y[r] - uy) * sv);
+                    _v[2 * i] = new Vector3((float)a[r], (float)y[r]); _v[2 * i + 1] = new Vector3((float)b[r], (float)y[r]);
+                    _uv[2 * i] = new Vector2((float)((a[r] - ux) * su), v); _uv[2 * i + 1] = new Vector2((float)((b[r] - ux) * su), v);
+                }
+                _mesh.vertices = _v; _mesh.uv = _uv;
+            }
+
+            /// Fades out from the left side to the right one.
+            public void FadeOut() { var c = new Color[_v.Length]; for (int i = 0; i < c.Length; i++) c[i] = new Color(1, 1, 1, i % 2 == 0 ? 1 : 0); _mesh.colors = c; }
         }
 
         // ------------------------------------------------------------ text

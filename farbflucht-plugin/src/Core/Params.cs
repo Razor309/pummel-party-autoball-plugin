@@ -11,6 +11,8 @@ namespace Farbflucht.Core
         Rounds, RoundSeconds, PointsTrophy, PointsSecond, PointsThird,
         BotReaction, BotSlip,
         BarShare,
+        SlapTime, SlapPause, HitSide, HitUp, SlapLift, Lunge, Daze, BotSlapPause,
+        Kink,
         Count
     }
 
@@ -53,6 +55,15 @@ namespace Farbflucht.Core
             new ParamDef("Bots", 0.25, 0.1, 0.6, "Reaktionszeit"),
             new ParamDef("Bots", 0.12, 0, 0.4, "Anteil der Fehlgriffe"),
             new ParamDef("Bild", 0.14, 0, 0.25, "Anteil der Bildhöhe unter dem Boden, dort liegt die Punkteleiste des Spiels"),
+            new ParamDef("Schlag", 0.3, 0.2, 0.5, "Dauer eines Schlags"),
+            new ParamDef("Schlag", 0.5, 0.3, 1, "Pause danach"),
+            new ParamDef("Schlag", 14, 6, 20, "Rückstoß zur Seite (Tempo)"),
+            new ParamDef("Schlag", 6, 3, 10, "Rückstoß nach oben beim Schlag zur Seite (Tempo)"),
+            new ParamDef("Schlag", 2, 1, 5, "So hoch hebt der Schlag nach oben, einmal je Flug"),
+            new ParamDef("Schlag", 14, 10, 20, "Tempo des Vorstoßes beim Schlag zur Seite"),
+            new ParamDef("Schlag", 0.15, 0.05, 0.6, "So lange kann ein Getroffener nicht steuern"),
+            new ParamDef("Bots", 1.5, 0, 10, "Pause zwischen zwei Schlägen eines Bots, im Mittel (0 = Bots schlagen nie)"),
+            new ParamDef("Farbwechsel", 1.6, 0, 3, "Knick der Farbkante: so weit hängt sie oben und unten hinter ihrer Spitze zurück (0 = gerade)"),
         };
 
         readonly double[] _v = new double[(int)P.Count];

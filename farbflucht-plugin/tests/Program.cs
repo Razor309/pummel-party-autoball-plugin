@@ -19,10 +19,10 @@ static partial class Tests
 
     static int Main(string[] a)
     {
-        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        foreach (var t in new Action[] { SameAsScript, ColourClock, Jumping, Doors, Picture, Escapes, Placement, Flow, FlowEndings, Messages, OnlineRaces, OnlineTrouble, BotRaces, BotCost })
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture; if (a.Length > 1 && a[0] == "bild") return Preview.Run(a[1]); if (a.Length > 1 && a[0] == "ton") return Listening.Run(a[1]);
+        foreach (var t in new Action[] { SameAsScript, ColourClock, Jumping, Doors, Picture, EdgeCut, Marks, Sounds, Hearing, Escapes, Placement, SlapMoves, SlapHits, SlapBots, SlapOnline, Flow, FlowEndings, Messages, OnlineRaces, OnlineTrouble, BotRaces, BotCost })
         {
-            if (a.Length > 0 && !a.Contains(t.Method.Name) && !(a[0] == "rest" && t != BotRaces && t != BotCost && t != OnlineRaces)) continue;
+            if (a.Length > 0 && !a.Contains(t.Method.Name) && !(a[0] == "rest" && t != BotRaces && t != BotCost && t != OnlineRaces && t != Hearing)) continue;
             int before = _failed; var w = Stopwatch.StartNew();
             try { t(); } catch (Exception e) { _failed++; Console.WriteLine("    AUSNAHME " + e); }
             Console.WriteLine($"{(_failed == before ? "ok      " : "FEHLER  ")}{t.Method.Name} ({w.Elapsed.TotalSeconds:0.0} s)");
@@ -43,7 +43,7 @@ static partial class Tests
             var q = Course.Parts[i]; var n = f.Skip(5 * i).Take(4).Select(double.Parse).ToArray();
             Check(Math.Abs(q.X0 - n[0]) + Math.Abs(q.X1 - n[1]) + Math.Abs(q.Y0 - n[2]) + Math.Abs(q.Y1 - n[3]) < 1e-9 && "GLOBK"[(int)q.Hue] == f[5 * i + 4][0], "Teil " + i + " weicht ab");
         }
-        var sim = new Sim(Course, With((P.JumpBuffer, 0), (P.JumpSpeed, 22))); double worst = 0; int compared = 0, dead = 0;
+        var sim = new Sim(Course, With((P.JumpBuffer, 0), (P.JumpSpeed, 22), (P.Kink, 0))); double worst = 0; int compared = 0, dead = 0;
         foreach (var line in lines.Skip(1))
         {
             var c = line.Split(' '); int k0 = int.Parse(c[1]); double left = double.Parse(c[4]); string keys = c[5]; int at = 6;
@@ -71,9 +71,9 @@ static partial class Tests
         Near(Front.At(.52, p).Share, .10, 1e-9, "zurueckgezogen"); Near(Front.At(.72, p).Share, .55, 1e-9, "halb durchgefegt"); Check(Front.At(.93, p).Share > 1, "nach 0,92 s ist das ganze Bild neu");
         Check(Front.At(0, p).Old == Hue.Green && Front.At(0, p).New == Hue.Purple, "Runde beginnt nicht mit Gruen");
         Check(Front.At(1.7, p).New == Hue.Orange && Front.At(3.3, p).New == Hue.Blue && Front.At(4.9, p).New == Hue.Green, "Reihenfolge der Farben");
-        var f = Front.At(.22, p); Check(f.At(100 + .21 * Sim.Width, 100) == Hue.Purple && f.At(100 + .23 * Sim.Width, 100) == Hue.Green, "Kante liegt falsch");
-        f = Front.At(.22, With((P.PeekOpens, 0))); Check(f.At(100.1, 100) == Hue.Green && f.Share > .2, "Schalter: beim Hervorschauen noch fest");
-        f = Front.At(.72, With((P.PeekOpens, 0))); Check(f.At(110, 100) == Hue.Purple, "Schalter: beim Durchfegen weg");
+        var f = Front.At(.22, p); Check(f.At(100 + .21 * Sim.Width, 5.5, 100) == Hue.Purple && f.At(100 + .23 * Sim.Width, 5.5, 100) == Hue.Green, "Kante liegt falsch");
+        f = Front.At(.22, With((P.PeekOpens, 0))); Check(f.At(100.1, 5.5, 100) == Hue.Green && f.Share > .2, "Schalter: beim Hervorschauen noch fest");
+        f = Front.At(.72, With((P.PeekOpens, 0))); Check(f.At(110, 5.5, 100) == Hue.Purple, "Schalter: beim Durchfegen weg");
     }
 
     // ---- movement

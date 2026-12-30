@@ -9,6 +9,7 @@ namespace Farbflucht.Core
     {
         const int Window = 20;                       // reports of the host that are compared before the clock is corrected
         public const int Jump = 30;                  // steps. A larger difference is not caught up step by step
+        const int Ahead = 7;                         // steps the picture goes on without news. A hit can stop the first one at once, and it never runs back
         const int Alone = 60;                        // steps without the host. Then everything stands still until he is back
 
         public readonly Sim Sim;
@@ -23,6 +24,7 @@ namespace Farbflucht.Core
         public int Tick { get; private set; }
         public double Wait { get; private set; } = Race.CountdownSeconds;
         public double Time => Tick * Sim.Dt;
+        public Params Par => Sim.Par;
         public int Rounds => (int)Math.Round(Sim.Par[P.Rounds]);
         public Front Front => Phase == Phase.Countdown ? Front.Waiting : Front.At(Time, Sim.Par);
         /// For the log: corrections of the clock in steps.
@@ -81,10 +83,12 @@ namespace Farbflucht.Core
                 var f = s.Figures[i];
                 if (_own[i])
                 {
-                    if (!f.Alive && s.Phase == Phase.Running) Runners[i].Alive = false;      // the host has not heard from us for too long
+                    ref var me = ref Runners[i];
+                    if (!f.Alive && s.Phase == Phase.Running) me.Alive = false;      // the host has not heard from us for too long
+                    if (f.HitNo != me.HitNo) { me.HitNo = f.HitNo; me.HitHow = f.HitHow; if (me.Alive && Phase == Phase.Running) Sim.Hit(ref me, f.HitHow); }
                     continue;
                 }
-                ref var r = ref Runners[i]; r.X = f.X; r.Y = f.Y; r.Vx = f.Vx; r.Vy = f.Vy; r.Grounded = f.Grounded; r.Alive = f.Alive; _age[i] = 0; _shown[i] = r;
+                ref var r = ref Runners[i]; f.To(ref r); r.HitNo = f.HitNo; r.HitHow = f.HitHow; _age[i] = 0; _shown[i] = r;
             }
         }
 
@@ -130,12 +134,12 @@ namespace Farbflucht.Core
             {
                 if (!_own[i]) { if (++_age[i] <= Sim.GuessFor) Sim.Guess(ref _shown[i], t, front, Left); continue; }
                 if (!Runners[i].Alive) continue;
-                var k = keys(i); Sim.Step(ref Runners[i], k.Dir, k.Jump, t, front, Left);
+                var k = keys(i); Sim.Step(ref Runners[i], k.Dir, k.Jump, t, front, Left, k.Slap);
                 if (Runners[i].Alive && _goalTick[i] < 0 && Runners[i].X >= Sim.Track.Goal) { _goalTick[i] = Tick; _goalX[i] = Runners[i].X; }
             }
             Tick++;
             // Glides after the picture of the host, never backwards and never much faster than it can run.
-            double want = _hostLeft + _hostSpeed * Math.Max(0, Math.Min(12, Tick - _hostTick));
+            double want = _hostLeft + _hostSpeed * Math.Max(0, Math.Min(Ahead, Tick - _hostTick));
             Left += Math.Max(0, Math.Min(Sim.Par[P.CamSpeed] * Sim.Dt * 1.5, want - Left));
         }
 
@@ -148,8 +152,8 @@ namespace Farbflucht.Core
             for (int i = 0; i < Ids.Length; i++)
                 if (_own[i])
                 {
-                    var r = Runners[i];
-                    into.Add(new Report { Id = Ids[i], Tick = Tick, GoalTick = Math.Min(_goalTick[i], Tick), GoalX = _goalX[i], Alive = r.Alive, Grounded = r.Grounded, X = r.X, Y = r.Y, Vx = r.Vx, Vy = r.Vy });
+                    var r = Core.Report.Of(Ids[i], Runners[i]); r.Tick = Tick; r.GoalTick = Math.Min(_goalTick[i], Tick); r.GoalX = _goalX[i];
+                    into.Add(r);
                 }
         }
     }

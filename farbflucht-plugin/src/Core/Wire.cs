@@ -13,6 +13,20 @@ namespace Farbflucht.Core
         public int Tick, GoalTick;                   // steps since GO; GoalTick -1 = has not touched the trophy
         public bool Alive, Grounded;
         public double X, Y, Vx, Vy, GoalX;
+        public sbyte Face; public Slap Slap; public byte SlapStep, SlapNo, Stun, HitNo, HitHow;
+
+        public static Report Of(short id, in Runner r) => new Report
+        {
+            Id = id, Alive = r.Alive, Grounded = r.Grounded, X = r.X, Y = r.Y, Vx = r.Vx, Vy = r.Vy,
+            Face = r.Face, Slap = r.Slap, SlapStep = r.SlapStep, SlapNo = r.SlapNo, Stun = r.Stun, HitNo = r.HitNo, HitHow = r.HitHow,
+        };
+
+        /// All but the hits: only the host counts those.
+        public void To(ref Runner r)
+        {
+            r.Alive = Alive; r.Grounded = Grounded; r.X = X; r.Y = Y; r.Vx = Vx; r.Vy = Vy;
+            r.Face = Face; r.Slap = Slap; r.SlapStep = SlapStep; r.SlapNo = SlapNo; r.Stun = Stun;
+        }
     }
 
     /// <summary>The whole race as the host sees it. Complete each time, so a lost message costs nothing.</summary>
@@ -27,8 +41,8 @@ namespace Farbflucht.Core
     public static class Wire
     {
         /// <summary>Raise on every change of format, course or rules. Different versions do not play together.</summary>
-        public const byte Version = 1;
-        const int FigureSize = 2 + 1 + 16;
+        public const byte Version = 3;
+        const int FigureSize = 2 + 1 + 16 + 5;
 
         public static byte[] Setup(byte game, Params p, IList<short> ids) => Write(Msg.Setup, w =>
         {
@@ -106,14 +120,16 @@ namespace Farbflucht.Core
 
         static void Figure(BinaryWriter w, in Report f)
         {
-            w.Write(f.Id); w.Write((byte)((f.Alive ? 1 : 0) | (f.Grounded ? 2 : 0)));
+            w.Write(f.Id); w.Write((byte)((f.Alive ? 1 : 0) | (f.Grounded ? 2 : 0) | (f.Face < 0 ? 4 : 0) | (int)f.Slap << 3));
             w.Write((float)f.X); w.Write((float)f.Y); w.Write((float)f.Vx); w.Write((float)f.Vy);
+            w.Write(f.SlapStep); w.Write(f.SlapNo); w.Write(f.Stun); w.Write(f.HitNo); w.Write(f.HitHow);
         }
 
         static bool TryFigure(BinaryReader r, out Report f)
         {
-            f = new Report { Id = r.ReadInt16() }; byte flags = r.ReadByte(); f.Alive = (flags & 1) != 0; f.Grounded = (flags & 2) != 0;
+            f = new Report { Id = r.ReadInt16() }; byte flags = r.ReadByte(); f.Alive = (flags & 1) != 0; f.Grounded = (flags & 2) != 0; f.Face = (sbyte)((flags & 4) != 0 ? -1 : 1); f.Slap = (Slap)(flags >> 3 & 3);
             f.X = r.ReadSingle(); f.Y = r.ReadSingle(); f.Vx = r.ReadSingle(); f.Vy = r.ReadSingle();
+            f.SlapStep = r.ReadByte(); f.SlapNo = r.ReadByte(); f.Stun = r.ReadByte(); f.HitNo = r.ReadByte(); f.HitHow = r.ReadByte();
             return Sane(f.X) && Sane(f.Y) && Sane(f.Vx) && Sane(f.Vy);
         }
 

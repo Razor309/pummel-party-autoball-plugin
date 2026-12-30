@@ -39,7 +39,7 @@ static class PatchCheck
         pluginType.GetMethod("Install", All).Invoke(null, new[] { harmony });
         var patched = ((IEnumerable)harmonyType.GetMethod("GetPatchedMethods", All).Invoke(harmony, null)).Cast<MethodBase>()
             .Select(m => m.DeclaringType.Name + "." + m.Name).OrderBy(x => x).ToArray();
-        Check(patched.Length == 4, "Eingriffe angewendet: " + string.Join(", ", patched));
+        Check(patched.Length == 5, "Eingriffe angewendet: " + string.Join(", ", patched));
 
         // A patch on a base class would miss what the class in use adds.
         var player = asm.GetType("SimpleModPlayer");
@@ -58,6 +58,13 @@ static class PatchCheck
 
         Message(asm, bep, plugin, others);
         Cost(plugin);
+        // Pictures and sounds are computed in the background. This is how long that takes in the game's runtime.
+        var clock = Stopwatch.StartNew(); var compute = plugin.GetType("Farbflucht.Art").GetMethod("Compute", All); int pics = (int)Enum.Parse(compute.GetParameters()[0].ParameterType, "Count");
+        for (int i = 0; i < pics; i++) compute.Invoke(null, new[] { Enum.ToObject(compute.GetParameters()[0].ParameterType, i) });
+        long pictures = clock.ElapsedMilliseconds; var tones = plugin.GetType("Farbflucht.Core.Tones"); var tone = plugin.GetType("Farbflucht.Core.Tone");
+        for (int i = 0; i < (int)Enum.Parse(tone, "Count"); i++) tones.GetMethod("Compute").Invoke(null, new[] { Enum.ToObject(tone, i) });
+        long sounds = clock.ElapsedMilliseconds - pictures; tones.GetMethod("Music").Invoke(null, new object[] { 1.62 });
+        long music = clock.ElapsedMilliseconds - pictures - sounds; Check(pictures < 5000 && sounds + music < 15000, $"im Hintergrund gerechnet: {pics} Bilder in {pictures} ms, Geraeusche in {sounds} ms, Musik in {music} ms");
     }
 
     /// Registers the message in a list that looks like the game's, then calls it the way the game does.
