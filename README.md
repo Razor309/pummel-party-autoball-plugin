@@ -51,3 +51,9 @@ Git Bash, ändert nichts im Spielordner: `bash sideswipe-plugin/pruefen.sh`, `ba
 Neue Version: `<Version>` in der `.csproj` des Plugins und den Stand in seiner README anpassen, `pruefen.sh`, committen, Tag setzen (`git tag -a v0.3.2` oder `git tag -a slapparty-v0.4.0`), neu bauen. Für Autoball danach `bash sideswipe-plugin/paket.sh`.
 
 Beim Bauen schreibt .NET die Kennung des aktuellen Commits in die Datei. Die ZIPs von Autoball bis 0.3.1 entstanden vor dem Umzug in dieses Repo und tragen deshalb alte Kennungen, der Code ist derselbe (nachgebaut und verglichen).
+
+## Lizenz
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): Du darfst alles hier nutzen, ändern und weitergeben, aber nicht kommerziell. Gib dabei die Lizenz und die Zeile „Required Notice“ mit.
+
+Inoffizielles Fanprojekt. Pummel Party, BepInEx und die Spiele, die als Vorbild dienten, gehören ihren jeweiligen Rechteinhabern und fallen nicht unter diese Lizenz.
