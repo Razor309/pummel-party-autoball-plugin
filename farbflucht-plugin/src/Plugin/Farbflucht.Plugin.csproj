@@ -4,7 +4,7 @@
     <TargetFramework>net472</TargetFramework>
     <AssemblyName>Farbflucht.Plugin</AssemblyName>
     <RootNamespace>Farbflucht</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <Managed>$(GameDir)\PummelParty_Data\Managed</Managed>
     <FrameworkPathOverride>$(Managed)</FrameworkPathOverride>
     <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>

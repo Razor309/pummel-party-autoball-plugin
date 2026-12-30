@@ -33,6 +33,7 @@ namespace Farbflucht
             public float Height;                     // of the player object above the feet; the game uses the middle of the body
             public bool CanAct, WasAlive;
             public readonly Controls Controls = new Controls();
+            public Falls Falls;                      // null until he plays at this machine
             public Vector2 Before, Now, Off;         // Off: what is left of the last correction by a message
             public float Facing = 1;
             public bool Human => Player != null && Player.IsOwner && !Player.GamePlayer.IsAI;
@@ -125,11 +126,15 @@ namespace Farbflucht
             Fresh(sim.Track);
         }
 
+        void Paint(Track track)
+        {
+            _scene?.Destroy(); _scene = new Scene(track, _men.Select(m => m.Color).ToArray(), _men.Select(m => m.Name).ToArray(), _men.Select(m => Plugin.BotNames || m.Player != null && !m.Player.GamePlayer.IsAI).ToArray());
+        }
+
         /// <summary>Everything for the picture anew, for a game that has not begun yet.</summary>
         void Fresh(Track track)
         {
-            _scene?.Destroy(); _scene = new Scene(track, _men.Select(m => m.Color).ToArray(), _men.Select(m => m.Name).ToArray(), _men.Select(m => Plugin.BotNames || m.Player != null && !m.Player.GamePlayer.IsAI).ToArray());
-            _cues = new Cues(_men.Count);
+            Paint(track); _cues = new Cues(_men.Count);
             _acc = 0; _over = -1; _done = _left = _started = false; _round = 0; _phase = Phase.Countdown;
             Remember(); Remember();
         }
@@ -168,13 +173,29 @@ namespace Farbflucht
         /// <summary>The host has told values and order of the players. He repeats that every second.</summary>
         void Join(byte game, Params par, short[] ids)
         {
-            if (_guest != null && _guest.Game == game || _controller.players == null) return;
+            if (_controller.players == null) return;
+            if (_guest != null && _guest.Game == game) { Complete(); return; }
             var men = ids.Select(id => { var p = Ready().FirstOrDefault(x => x.GamePlayer.GlobalID == id); return p == null ? new Man { Id = id, Name = "", Color = Color.grey } : NewMan(p); }).ToList();
             if (men.Any(m => m.Player == null) && ++_missing <= 3) return;      // the game may still be creating them
             _missing = 0; _men.Clear(); _men.AddRange(men); _ids = ids;
             _view = _guest = new Guest(Track.Stadtrand(), par, game, ids, men.Select(m => m.Human).ToArray());
             Fresh(_guest.Sim.Track);
             Plugin.Log.LogInfo($"Werte vom Host: {ids.Length} Figuren, davon {men.Count(m => m.Human)} an diesem Rechner.");
+        }
+
+        /// <summary>A figure that the game of this machine had not created yet when the race was set up. Without this nobody could ever move it.</summary>
+        void Complete()
+        {
+            bool any = false;
+            for (int i = 0; i < _men.Count; i++)
+            {
+                if (_men[i].Mover is object) continue;                        // has been there; if it is gone now, the player has left
+                var p = Ready().FirstOrDefault(x => x.GamePlayer.GlobalID == _men[i].Id); if (p == null) continue;
+                var old = _men[i]; var m = _men[i] = NewMan(p); any = true;
+                m.Before = old.Before; m.Now = old.Now; m.Facing = old.Facing; m.WasAlive = old.WasAlive; m.SlapNo = old.SlapNo; m.HitNo = old.HitNo;
+                Plugin.Log.LogInfo($"{m.Name} ist nachgekommen.");
+            }
+            if (any) Paint(_guest.Sim.Track);
         }
 
         /// <summary>Called by the game while it checks whether a player may act. True = we take over the buttons.</summary>
@@ -260,6 +281,7 @@ namespace Farbflucht
             // Compared with the last step and not with a moment ago: a message may have come in between.
             _cues.Update(_view, i => _men[i].Human);
             foreach (var (tone, loud) in _cues.Heard) _sounds.Play(tone, loud);
+            Watch();
             foreach (int i in _cues.Left) { _scene.Out(i, _men[i].Now, (float)_view.Left); if (_men[i].Human) _shaken = Time.time; }
             Remember();
             foreach (int i in _cues.Landed) _scene.Dust(i, _men[i].Now, true);
@@ -267,9 +289,22 @@ namespace Farbflucht
             if (_view.Phase == _phase) return;
             _phase = _view.Phase;
             if (_phase != Phase.Result) return;
-            if (_race == null) { Plugin.Log.LogInfo($"Runde {_view.Round}: {_view.Ending}, Sieger {(_view.Winner < 0 ? "-" : _men[_view.Winner].Name)}, Uhr um {_guest.Corrected} Schritte gestellt."); return; }
+            foreach (var m in _men.Where(m => m.Human && m.Falls != null)) Plugin.Log.LogInfo($"{m.Name}: {m.Falls.Taken} Balken unter den Fuessen verschwunden, davon {m.Falls.Unseen} ohne Vorwarnung (seit Spielbeginn).");
+            if (_race == null) { Plugin.Log.LogInfo($"Runde {_view.Round}: {_view.Ending}, Sieger {(_view.Winner < 0 ? "-" : _men[_view.Winner].Name)}, Uhr um {_guest.Corrected} Schritte gestellt, laengste Pause ohne Nachricht {_guest.Gap * 1000 / 60} ms."); return; }
+            if (_men.Where((m, i) => _race.IsRemote(i)).Any()) Plugin.Log.LogInfo("Laengste Pause ohne Nachricht: " + string.Join(", ", _men.Select((m, i) => (m, i)).Where(x => _race.IsRemote(x.i)).Select(x => $"{x.m.Name} {_race.Gap[x.i] * 1000 / 60} ms")));
             Plugin.Log.LogInfo($"Runde {_race.Round}: {_race.Ending} nach {_race.Time:0.0} s, Punkte {string.Join(" ", _race.RoundPoints)}, Weite {string.Join(" ", _race.Reach.Select(x => x.ToString("0")))}, Schlaege {string.Join(" ", _race.Runners.Select(r => r.SlapNo))}, davon getroffen {string.Join(" ", _race.Runners.Select(r => r.HitNo))}.");
             for (int i = 0; i < _men.Count; i++) if (_men[i].Player != null) _men[i].Player.Score += (short)_race.RoundPoints[i];
+        }
+
+        /// <summary>Writes down why somebody at this machine is out. The only way to check afterwards whether a bar vanished under him unseen.</summary>
+        void Watch()
+        {
+            for (int i = 0; i < _men.Count; i++)
+            {
+                var m = _men[i]; if (!m.Human) continue;
+                if (m.Falls == null) m.Falls = new Falls((_race?.Sim ?? _guest.Sim).Track, _view.Par);
+                if (m.Falls.Look(_view, i, out var fall)) Plugin.Log.LogInfo($"{m.Name} raus, {fall}.");
+            }
         }
 
         /// <summary>Takes over the places after a step. The picture is drawn between the last two, so it runs smoothly at any frame rate.</summary>
@@ -362,6 +397,7 @@ namespace Farbflucht
         string Warning()
         {
             if (_wrongVersion) return Texts.OtherVersion;
+            if (_view != null && _view.Waiting) return Texts.HostAway;
             if (Time.time - _began < PluginWarningAfter) return "";
             if (!_host) return _guest == null ? Texts.HostWithout : "";
             var names = _men.Where(m => m.Player != null && !m.Player.IsOwner && m.Player.GamePlayer.NetOwner != null && !_withPlugin.Contains(m.Player.GamePlayer.NetOwner.UserID)).Select(m => m.Name).ToArray();

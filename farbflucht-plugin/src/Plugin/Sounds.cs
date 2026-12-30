@@ -38,7 +38,7 @@ namespace Farbflucht
         {
             if (_musicClip == null) { if (_musicData == null) return; _musicClip = Make("Musik", _musicData); _musicData = null; }
             if (_music.clip == null) _music.clip = _musicClip;
-            bool runs = playing && race != null && race.Phase == Phase.Running, ends = playing && race != null && race.Phase == Phase.Result;
+            bool runs = playing && race != null && race.Phase == Phase.Running && !race.Waiting, ends = playing && race != null && race.Phase == Phase.Result;
             float want = Plugin.MusicVolume * (runs ? 1 : ends ? 0.45f : 0);
             if (runs) Follow(race, part, want);
             _music.volume = Mathf.MoveTowards(_music.volume, want, 2 * Time.unscaledDeltaTime);

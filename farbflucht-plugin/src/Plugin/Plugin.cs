@@ -8,7 +8,7 @@ using HarmonyLib;
 
 namespace Farbflucht
 {
-    [BepInPlugin("freizeit.farbflucht", "Farbflucht", "0.4.0")]
+    [BepInPlugin("freizeit.farbflucht", "Farbflucht", "0.4.1")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;

@@ -22,6 +22,8 @@ namespace Farbflucht.Core
         double Wait { get; }
         Front Front { get; }
         Params Par { get; }
+        /// Everything stands still because the host is not heard.
+        bool Waiting { get; }
         /// Where a figure is to be shown. For players of other machines a little further than their last message.
         void Seen(int i, out double x, out double y);
     }
@@ -57,6 +59,9 @@ namespace Farbflucht.Core
         public double Wait { get; private set; }
         public double Time => Tick * Sim.Dt;
         public Params Par => Sim.Par;
+        public bool Waiting => false;
+        /// For the log: longest time of this round without a report of a player on another machine, in steps.
+        public readonly int[] Gap;
         public int Rounds => (int)Math.Round(Sim.Par[P.Rounds]);
         public Front Front => Phase == Phase.Countdown ? Front.Waiting : Front.At(Time, Sim.Par);
 
@@ -76,7 +81,7 @@ namespace Farbflucht.Core
             Sim = sim; Count = count; _isBot = isBot; _gone = new bool[count]; _remote = remote ?? new bool[count]; _seed = seed;
             Runners = new Runner[count]; Reach = new double[count]; Points = new int[count]; RoundPoints = new int[count]; Bots = new Bot[count];
             _shown = new Runner[count]; _age = new int[count]; _heard = new int[count]; _goalTick = new int[count]; _goalX = new double[count];
-            _wasX = new double[count, Memory]; _wasY = new double[count, Memory]; _slapNo = new byte[count]; _struck = new int[count]; _spared = new int[count]; _blows = new byte[count];
+            _wasX = new double[count, Memory]; _wasY = new double[count, Memory]; _slapNo = new byte[count]; _struck = new int[count]; _spared = new int[count]; _blows = new byte[count]; Gap = new int[count];
             NextRound();
         }
 
@@ -87,7 +92,7 @@ namespace Farbflucht.Core
             for (int i = 0; i < Count; i++)
             {
                 // Everybody gets another box each round: the lowest one is the shortest way.
-                Runners[i] = Runner.InBox(i + (Round - 1) * 3, 0); Reach[i] = Track.StartX; RoundPoints[i] = 0; _age[i] = 0; _heard[i] = _goalTick[i] = -1; _slapNo[i] = 0; _struck[i] = 0; _spared[i] = 0;
+                Runners[i] = Runner.InBox(i + (Round - 1) * 3, 0); Reach[i] = Track.StartX; RoundPoints[i] = 0; _age[i] = Gap[i] = 0; _heard[i] = _goalTick[i] = -1; _slapNo[i] = 0; _struck[i] = 0; _spared[i] = 0;
                 if (_gone[i]) { Runners[i].Alive = false; Reach[i] = 0; }
                 _shown[i] = Runners[i];
                 Bots[i] = _isBot[i] ? new Bot(_seed + 1000 * Round + i, Vary(Sim.Par, _seed + i), 0) : null;
@@ -180,7 +185,7 @@ namespace Farbflucht.Core
             for (int i = 0; i < Count; i++)
             {
                 if (!Runners[i].Alive) continue;
-                if (_remote[i]) { if (++_age[i] > Silence) Runners[i].Alive = false; else if (_age[i] <= Sim.GuessFor) Sim.Guess(ref _shown[i], t, front, Left); continue; }
+                if (_remote[i]) { Gap[i] = Math.Max(Gap[i], ++_age[i]); if (_age[i] > Silence) Runners[i].Alive = false; else if (_age[i] <= Sim.GuessFor) Sim.Guess(ref _shown[i], t, front, Left); continue; }
                 var k = keys[i];
                 if (Bots[i] != null) { Bots[i].Think(Sim, Runners[i], t, Left, lead, out k.Dir, out k.Jump); k.Slap = Bots[i].Strike(Sim, this, i, k, lead); }
                 Sim.Step(ref Runners[i], k.Dir, k.Jump, t, front, Left, k.Slap);

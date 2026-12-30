@@ -20,9 +20,9 @@ static partial class Tests
     static int Main(string[] a)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture; if (a.Length > 1 && a[0] == "bild") return Preview.Run(a[1]); if (a.Length > 1 && a[0] == "ton") return Listening.Run(a[1]);
-        foreach (var t in new Action[] { SameAsScript, ColourClock, Jumping, Doors, Picture, EdgeCut, Marks, Sounds, Hearing, Escapes, Placement, SlapMoves, SlapHits, SlapBots, SlapOnline, Flow, FlowEndings, Messages, OnlineRaces, OnlineTrouble, BotRaces, BotCost })
+        foreach (var t in new Action[] { SameAsScript, ColourClock, Jumping, Doors, Picture, EdgeCut, Marks, Sounds, Hearing, Escapes, Placement, SlapMoves, SlapHits, SlapBots, SlapOnline, Flow, FlowEndings, Messages, OnlineRaces, OnlineTrouble, FallReasons, SharedMachines, Outages, BotRaces, BotCost })
         {
-            if (a.Length > 0 && !a.Contains(t.Method.Name) && !(a[0] == "rest" && t != BotRaces && t != BotCost && t != OnlineRaces && t != Hearing)) continue;
+            if (a.Length > 0 && !a.Contains(t.Method.Name) && !(a[0] == "rest" && t != BotRaces && t != BotCost && t != OnlineRaces && t != Hearing && t != Outages)) continue;
             int before = _failed; var w = Stopwatch.StartNew();
             try { t(); } catch (Exception e) { _failed++; Console.WriteLine("    AUSNAHME " + e); }
             Console.WriteLine($"{(_failed == before ? "ok      " : "FEHLER  ")}{t.Method.Name} ({w.Elapsed.TotalSeconds:0.0} s)");

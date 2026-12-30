@@ -23,6 +23,7 @@ namespace Farbflucht
         public static string Nobody => Of("Niemand!", "Nobody!");
         public static string TimeUp => Of("Zeit um!", "Time's up!");
         public static string HostWithout => Of("Der Host hat das Plugin Farbflucht nicht.", "The host does not have the Farbflucht plugin.");
+        public static string HostAway => Of("Warte auf den Host ...", "Waiting for the host ...");
         public static string OtherVersion => Of("Der Host hat eine andere Fassung von Farbflucht.", "The host has a different version of the Farbflucht plugin.");
         public static string Without(string who) => string.Format(Of("Ohne passendes Plugin Farbflucht: {0}", "Without a matching Farbflucht plugin: {0}"), who);
     }

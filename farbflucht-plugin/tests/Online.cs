@@ -45,7 +45,15 @@ static partial class Tests
         readonly Dictionary<int, int> _heardTick = new Dictionary<int, int>(); readonly Dictionary<int, List<(int T, int Steps)>> _gaps = new Dictionary<int, List<(int, int)>>(); public double WorstQuiet; public string WorstNote = "";
         void Gap(int m, int tick) { if (_heardTick.TryGetValue(m, out int last) && tick > last) { if (!_gaps.TryGetValue(m, out var l)) _gaps[m] = l = new List<(int, int)>(); l.Add((T, tick - last)); l.RemoveAll(g => g.T < T - 40); } _heardTick[m] = tick; }
         int Missed(int m, int now) => Math.Max(_gaps.TryGetValue(m, out var l) && l.Count > 0 ? l.Max(g => g.Steps) : 0, _heardTick.TryGetValue(m, out int h) ? now - h : 0);
-        void Post(int from, int to, byte[] d) { Bytes += d.Length; if (Mute[from] || Mute[to] || _r.NextDouble() < _loss) return; _q.Add((T + _delay + _r.Next(3), from, to, d)); }
+        /// Nothing gets through to or from a machine for so many steps, then everything at once, in the right order.
+        public void Hold(int machine, int steps) { _held[machine] = T + steps; }
+        readonly Dictionary<int, int> _held = new Dictionary<int, int>();
+        void Post(int from, int to, byte[] d)
+        {
+            Bytes += d.Length; if (Mute[from] || Mute[to] || _r.NextDouble() < _loss) return; int at = T + _delay + _r.Next(3);
+            foreach (var h in _held) if (h.Key == from || h.Key == to) at = Math.Max(at, h.Value + 1);
+            _q.Add((at, from, to, d));
+        }
 
         public void Step()
         {
@@ -138,8 +146,8 @@ static partial class Tests
         // Somebody leaves in the middle: the host plays on for him, or his place stays empty.
         n = New(); n.Until(() => n.Host.Tick > 100, 10); n.Mute[1] = true; double x = n.Host.Runners[1].X; n.Host.TakeOver(1); n.Until(() => n.Host.Tick > 260, 10); Check(!n.Host.IsRemote(1) && (n.Host.Runners[1].X > x + 2 || !n.Host.Runners[1].Alive), "Host uebernimmt die Figur nicht"); Check(n.Until(() => n.Host.Phase == Phase.Over, 400), "Uebernahme: Spiel endet nicht");
         n = New(); n.Until(() => n.Host.Tick > 100, 10); n.Mute[1] = true; n.Host.Leave(1); Check(n.Until(() => n.Host.Phase == Phase.Over && n.Guests[1].Phase == Phase.Over, 400) && n.Host.Points[1] == 0 && n.Seen[2].SequenceEqual(n.Seen[0]), "Verlassener Platz stoert die anderen");
-        // Hangs of 4 s on either side. Afterwards the clocks fit again and nobody was thrown out only because of the host's hang.
-        n = New(); n.Until(() => n.Host.Tick > 60, 10); bool[] before = n.Guests.Select((g, i) => g.Runners[i + 1].Alive).ToArray(); n.Hang[0] = true; for (int i = 0; i < 240; i++) n.Step(); n.Hang[0] = false; for (int i = 0; i < 90; i++) n.Step();
+        // Hangs of 4 s on either side. The guests wait for the host (up to 1.5 s), afterwards the clocks fit again and nobody was thrown out only because of the host's hang.
+        n = New(); n.Until(() => n.Host.Tick > 60, 10); bool[] before = n.Guests.Select((g, i) => g.Runners[i + 1].Alive).ToArray(); n.Hang[0] = true; for (int i = 0; i < 240; i++) n.Step(); n.Hang[0] = false; for (int i = 0; i < 130; i++) n.Step();
         foreach (var g in n.Guests) Check(n.Host.Phase == Phase.Running && Math.Abs(n.Host.Tick - g.Tick) < 10, $"Uhr nach Haenger des Hosts: {n.Host.Tick} gegen {g.Tick}"); for (int i = 1; i < 3; i++) Check(n.Host.Runners[i].Alive == n.Guests[i - 1].Runners[i].Alive, "Haenger des Hosts: Figur nicht gleich"); Check(n.Until(() => n.AllOver, 400) && n.Seen[1].SequenceEqual(n.Seen[0]), "Haenger des Hosts: Ende ungleich");
         n = New(); n.Until(() => n.Host.Tick > 60, 10); n.Hang[1] = true; for (int i = 0; i < 100; i++) n.Step(); n.Hang[1] = false; for (int i = 0; i < 90; i++) n.Step(); Check(Math.Abs(n.Host.Tick - n.Guests[0].Tick) < 10 || n.Host.Phase != Phase.Running, "Uhr nach Haenger des Gastes"); Check(n.Until(() => n.AllOver, 400) && n.Seen[1].SequenceEqual(n.Seen[0]), "Haenger des Gastes: Ende ungleich");
         // The trophy: the earlier touch wins, even if its message comes later.
