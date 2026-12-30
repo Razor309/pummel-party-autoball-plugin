@@ -10,7 +10,7 @@ using Vollschwung.Core;
 
 namespace Vollschwung
 {
-    [BepInPlugin("freizeit.vollschwung", "Vollschwung", "0.2.0")]
+    [BepInPlugin("freizeit.vollschwung", "Vollschwung", "0.2.1")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;

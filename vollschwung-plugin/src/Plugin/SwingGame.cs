@@ -23,7 +23,7 @@ namespace Vollschwung
             public Slot Slot; public Bot Bot; public readonly Controls Controls = new Controls();
             public Color Color; public Col Col; public GameObject Bat;      // lightened if it is too dark for this hall
             public float Height, DeadSince = -1, KillAt;     // Height: of the player object above the feet
-            public bool CanAct, WasGrounded = true; public Vector3 Shown, Throw; public byte LastSwing;
+            public bool CanAct, WasGrounded = true; public Vector3 Shown, Throw; public byte LastSwing; public int Posed = -9;      // Posed: the picture in which the game last animated the figure
             public bool Local => Slot.Mine && Bot == null;
         }
 
@@ -201,7 +201,7 @@ namespace Vollschwung
         Col ColOf(int id) => ById(id)?.Col ?? Col.Hex(0xAEB6D8);
         string NameOf(int id) { var m = ById(id); return m == null || m.Player == null ? "?" : $"<color=#{ColorUtility.ToHtmlStringRGB(Color.Lerp(m.Color, Color.white, 0.25f))}><noparse>{m.Player.GamePlayer.Name}</noparse></color>"; }
         void Shake(float strength) => _shake = Mathf.Max(_shake, strength * Plugin.Shake);
-        void Say(string text, Color color, float seconds) { var cam = Cam(_controller); if (cam == null) return; if (_news == null) _news = new HudText(cam.transform, "Meldung", new Vector3(0, 0, 10), 6); _news.Set(text, color); _newsUntil = Time.time + seconds; }
+        void Say(string text, Color color, float seconds) { var cam = Cam(_controller); if (cam == null) return; if (_news == null) _news = new HudText(cam.transform, "Meldung", new Vector3(0, 0, 10), 6, 31); _news.Set(text, color); _newsUntil = Time.time + seconds; }
 
         void OnEvent(Happened e)
         {
@@ -326,6 +326,7 @@ namespace Vollschwung
             {
                 if (m.Anim != anim) continue;
                 if (!m.Puppet.Usable || m.Player == null || m.Player.IsDead) return;
+                m.Posed = Time.frameCount;
                 m.Puppet.Apply(m.Slot.F, _tuning, m.Slot.Mine && !Finale_ ? Part : 0);
                 m.Bat.transform.SetPositionAndRotation(m.Puppet.Hand, Quaternion.FromToRotation(Vector3.up, m.Puppet.BatDir));
                 return;
@@ -385,7 +386,8 @@ namespace Vollschwung
             if (m.Player == null) return;
             ThrowBody(m);
             bool there = !m.Player.IsDead;
-            if (m.Bat != null && m.Bat.activeSelf != (there && m.Puppet.Usable)) m.Bat.SetActive(there && m.Puppet.Usable);
+            bool bat = there && m.Puppet.Usable && Time.frameCount - m.Posed <= 1;                    // between the rounds the game hides the figures, although nobody is dead
+            if (m.Bat != null && m.Bat.activeSelf != bat) m.Bat.SetActive(bat);
             if (!there) return;
             var f = m.Slot.F; var want = Finale_ && FinaleTime < Finale.Throw ? m.Shown : Point(f.Pos);      // the scene shows a frozen moment
             if (m.Slot.Mine && !f.Frozen && !Finale_ && f.State != St.Struck) want += new Vector3(f.Vel.X, f.Grounded ? 0 : f.Vel.Y, 0) * (Rules.U * part);                  // between two steps
@@ -461,7 +463,7 @@ namespace Vollschwung
             bool any = false;
             if (Finale_ && FinaleTime < Finale.Length)
             {
-                any = true; float k = Mathf.Clamp01(FinaleTime / 0.15f) * Mathf.Clamp01((Finale.Length - FinaleTime) / 0.3f) * hh * 0.26f;
+                any = true; float k = Mathf.Clamp01(FinaleTime / 0.15f) * Mathf.Clamp01((Finale.Length - FinaleTime) / 0.3f) * hh * Finale.Bar;
                 c.Box(p.x - hw * 1.1f, p.y - hh * 1.1f, p.x + hw * 1.1f, p.y - hh + k, p.z + d, Col.Black); c.Box(p.x - hw * 1.1f, p.y + hh - k, p.x + hw * 1.1f, p.y + hh * 1.1f, p.z + d, Col.Black);
             }
             if (any) _over.Show();
@@ -496,7 +498,13 @@ namespace Vollschwung
         void Messages(Camera cam)
         {
             float half = Mathf.Tan(cam.fieldOfView * Mathf.Deg2Rad / 2) * 10;                            // half the height of the picture at the texts
-            if (_news != null) { _news.Move(new Vector3(0, half * 0.62f, 10)); if (Time.time > _newsUntil) _news.Set("", Color.white); }
+            if (_news != null)
+            {
+                // During the close-ups the words stand on the upper black bar and nearer than any figure, or a head would hide them.
+                bool bars = Finale_ && FinaleTime < Finale.Length; float z = bars ? cam.nearClipPlane + 0.4f : 10, k = z / 10;
+                _news.Move(new Vector3(0, half * (bars ? 1 - Finale.Bar / 2 : 0.62f) * k, z)); _news.Root.transform.localScale = Vector3.one * (bars ? 1.3f * k : k);
+                if (Time.time > _newsUntil) _news.Set("", Color.white);
+            }
             bool help = Help_;
             if (help && _help == null) _help = new HudText(cam.transform, "Hilfe", new Vector3(0, 0, 10), HelpSize);
             if (help)

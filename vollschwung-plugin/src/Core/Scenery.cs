@@ -231,7 +231,7 @@ namespace Vollschwung.Core
     /// <summary>Things over or behind everything: the red scene at the end of a round and the white flash.</summary>
     public static class Finale
     {
-        public const float Length = 2.5f, Throw = 1.9f;
+        public const float Length = 2.5f, Throw = 1.9f, Bar = 0.26f;      // Bar: height of a black bar, in half pictures
 
         /// Lies behind the figures and covers the hall. middle: where the rays come from
         public static void Behind(Canvas c, Vec middle, float time)

@@ -11,14 +11,14 @@ namespace Vollschwung
         readonly TextMeshPro _front, _shadow;
         string _text;
 
-        public HudText(Transform parent, string name, Vector3 pos, float size)
+        public HudText(Transform parent, string name, Vector3 pos, float size, int order = 10)
         {
             var root = Look.Group(parent, name);
             root.localPosition = pos;
             _shadow = Make(root, new Vector3(0.007f * size, -0.007f * size, 0.05f), size);
             _front = Make(root, Vector3.zero, size);
-            _shadow.sortingOrder = 10;
-            _front.sortingOrder = 11;             // both are transparent, so the order decides
+            _shadow.sortingOrder = order;
+            _front.sortingOrder = order + 1;             // both are transparent, so the order decides
             _text = "";
         }
 

@@ -2,7 +2,7 @@
 
 Minigame nach dem Vorbild von Lethal League: Alle schlagen denselben Ball, jeder Schlag macht ihn schneller, ein fremder Ball wirft raus. Konzept, Herkunft aller Werte und Quellen: `workplace/Konzept Lethal League.md` im Vault.
 
-**Stand 2026-12-30:** 0.2.0, gebaut und ohne Spiel geprüft. Im Spiel lief bisher nur 0.1.0 mit 4 Bots. Klang, echtes Netz und das Spielen mit Menschen hat noch niemand beurteilt.
+**Stand 2026-12-30:** 0.2.0 hat den Test im Spiel mit 2, 4 und 8 Bots bestanden. Im Quelltext steht schon 0.2.1, nur ohne Spiel geprüft: Schläger verschwinden zwischen den Runden mit den Figuren, „VOLLTREFFER!“ steht auf dem oberen schwarzen Balken. Klang und echtes Netz hat noch niemand beurteilt.
 
 **Neu in 0.2.0:** Ball im Stopp gesperrt, Übernahme nur beim Loslassen, niemand zweimal am selben Punkt, Zusammenstoß bei gleichzeitigen Schlägen. Bots halten Abstand. Verzerrung ohne zweite Kamera, Blitz schwächer und seltener. Tastenhilfe unter der Halle, dunkle Spielerfarben aufgehellt. Nachrichtenformat 2, also nicht mit 0.1.0 zusammen spielbar.
 
