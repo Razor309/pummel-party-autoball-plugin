@@ -16,7 +16,11 @@ static partial class Tests
         readonly Random _r; readonly int _delay; readonly double _loss; readonly int _seed; ushort _seq;
         readonly List<(int At, int From, int To, byte[] D)> _q = new List<(int, int, int, byte[])>();
         readonly Dictionary<(int, int), Bot> _people = new Dictionary<(int, int), Bot>(); readonly Dictionary<(int, int), (double X, double Y)> _track = new Dictionary<(int, int), (double, double)>();
-        readonly Phase[] _last;
+        readonly Phase[] _last; readonly Dictionary<int, double> _lefts = new Dictionary<int, double>();
+        public double WorstPicture, SumPicture; public readonly Dictionary<int, (int Tick, double X, int Who)> Earliest = new Dictionary<int, (int, double, int)>();
+        /// First touch of the trophy, seen on the machine that computes the figure. Independent of what the host decides.
+        public readonly Dictionary<(int, int), (int Tick, double X)> All = new Dictionary<(int, int), (int, double)>();
+        void Touch(int i, IRace r, int tick) { double x = r.Runners[i].X; if (x < Course.Goal || All.ContainsKey((r.Round, i))) return; All[(r.Round, i)] = (tick, x); if (!Earliest.TryGetValue(r.Round, out var e) || tick < e.Tick || tick == e.Tick && x > e.X) Earliest[r.Round] = (tick, x, i); }
 
         public Net(int machines, int[] owner, int oneWayMs, double loss, int seed, params (P, double)[] par)
         {
@@ -52,14 +56,17 @@ static partial class Tests
                 var keys = new Keys[Owner.Length]; for (int i = 0; i < keys.Length; i++) if (Owner[i] == 0 && Host.Phase == Phase.Running && Host.Runners[i].Alive) keys[i] = Person(0, i, Host, Host.Sim);
                 Host.Step(keys); if (T % 2 == 0) { var s = new Snap(); Host.Fill(s, 3, ++_seq, Ids); var d = Wire.Snapshot(s); for (int m = 1; m <= Guests.Length; m++) Post(0, m, d); }
             }
+            if (Host.Tick > 0 && !Hang[0]) { _lefts[Host.Round * 100000 + Host.Tick] = Host.Left; for (int i = 0; i < Owner.Length; i++) if (Owner[i] == 0 && Host.Runners[i].Alive) Touch(i, Host, Host.Tick); }
             Note(0, Host);
             if (Host.Phase == Phase.Running) for (int i = 0; i < Owner.Length; i++) if (Owner[i] == 0 && Host.Runners[i].Alive) _track[(Host.Round * 100000 + Host.Tick, i)] = (Host.Runners[i].X, Host.Runners[i].Y);
             for (int m = 1; m <= Guests.Length; m++)
             {
                 var g = Guests[m - 1]; if (Hang[m]) continue; int me = m;
                 g.Step(i => Person(me, i, g, g.Sim)); Note(m, g);
+                if (g.Phase == Phase.Running) for (int i = 0; i < Owner.Length; i++) if (Owner[i] == m && g.Runners[i].Alive) Touch(i, g, g.Tick);
                 if (T % 2 == 0) { var list = new List<Report>(); g.Report(list); Post(m, 0, Wire.Reports(3, g.Round, list)); }
                 if (g.Phase != Phase.Running || Host.Phase != Phase.Running || g.Round != Host.Round) continue;
+                if (_lefts.TryGetValue(g.Round * 100000 + g.Tick, out double same)) { double off = Math.Abs(same - g.Left); SumPicture += off; WorstPicture = Math.Max(WorstPicture, off); }
                 Drift += Host.Tick - g.Tick; Drifts++; WorstBehind = Math.Max(WorstBehind, Math.Abs(Host.Tick - g.Tick));
                 for (int i = 0; i < Owner.Length; i++)
                     if (Owner[i] == 0 && g.Runners[i].Alive && _track.TryGetValue((g.Round * 100000 + g.Tick, i), out var real)) { g.Seen(i, out double x, out double y); double e = Math.Max(Math.Abs(x - real.X), Math.Abs(y - real.Y)); SumError += e; Errors++; WorstError = Math.Max(WorstError, e); }
@@ -98,16 +105,18 @@ static partial class Tests
         // Four people with the same skill, two of them on the host's machine: who sits far away must not win less often.
         foreach (var (ms, loss) in new[] { (0, 0.0), (40, .02), (80, .05), (150, .1) })
         {
-            int games = 16; var all = new Net[games];
-            Parallel.For(0, games, k => { var o = k % 2 == 0 ? new[] { 0, 1, 0, 2 } : new[] { 1, 0, 2, 0 }; var n = all[k] = new Net(3, o, ms, loss, 40 + k, (P.BotReaction, .2), (P.BotSlip, .03)); n.Until(() => n.AllOver, 400); });
-            string at = $"{ms} ms je Weg, {loss * 100:0} % Verlust"; int host = 0, guest = 0, rounds = 0;
+            int games = int.Parse(Environment.GetEnvironmentVariable("SPIELE") ?? "16"), first = int.Parse(Environment.GetEnvironmentVariable("AB") ?? "40"); var all = new Net[games];
+            Parallel.For(0, games, k => { var o = k % 2 == 0 ? new[] { 0, 1, 0, 2 } : new[] { 1, 0, 2, 0 }; var n = all[k] = new Net(3, o, ms, loss, first + k, (P.BotReaction, .2), (P.BotSlip, .03)); n.Until(() => n.AllOver, 400); });
+            string at = $"{ms} ms je Weg, {loss * 100:0} % Verlust"; int host = 0, guest = 0, rounds = 0, finishes = 0, right = 0;
             foreach (var n in all)
             {
                 Check(n.AllOver && n.Seen[0].Count == 4, at + ": Spiel wird nicht fertig"); for (int m = 1; m < 3; m++) Check(n.Seen[m].SequenceEqual(n.Seen[0]), $"{at}: Gast {m} sieht andere Sieger");
-                Check(n.Rejected == 0, at + ": Nachricht verworfen"); foreach (var (_, how, who) in n.Seen[0]) { rounds++; if (who >= 0) if (n.Owner[who] == 0) host++; else guest++; }
+                Check(n.Rejected == 0, at + ": Nachricht verworfen"); foreach (var (r0, how, who) in n.Seen[0]) { rounds++; if (how == Ending.Trophy) { finishes++; var e = n.Earliest[r0]; var w = n.All[(r0, who)]; if (w.Tick == e.Tick && w.X > e.X - .002) right++; } if (who >= 0) if (n.Owner[who] == 0) host++; else guest++; }
             }
             double behind = all.Sum(n => n.Drift) / all.Sum(n => n.Drifts), error = all.Sum(n => n.SumError) / all.Sum(n => n.Errors);
             Say($"{at}: {rounds} Runden, Siege Host {host}, Gaeste {guest}; Gast-Uhr im Mittel {behind * 1000 / 60:0} ms hinter dem Host, hoechstens {all.Max(n => n.WorstBehind) * 1000 / 60}; fremde Figuren im Mittel {error:0.00} E daneben, hoechstens {all.Max(n => n.WorstError):0.0}; {all.Average(n => n.Bytes * 60.0 / n.T / 1024):0.0} KB/s gesamt");
+            Say($"    Bildstand zur gleichen Rundenzeit im Mittel {all.Sum(n => n.SumPicture) / all.Sum(n => n.Drifts):0.00} E verschieden, hoechstens {all.Max(n => n.WorstPicture):0.00}; fruehester Griff gewinnt in {right} von {finishes}");
+            Check(right == finishes, at + ": nicht der frueheste gewinnt"); Check(all.Max(n => n.WorstPicture) < 1, at + ": Bild steht zu verschieden");
             Check(Math.Abs(behind - Math.Max(0, Math.Round(ms * .06) - 1)) < 1, at + ": Uhr laeuft falsch"); Check(error < .25, at + ": fremde Figuren stehen falsch"); Check(guest + host > rounds / 2 && guest > (guest + host) * .3 && host > (guest + host) * .3, at + ": Siege einseitig verteilt");
         }
     }
@@ -131,6 +140,9 @@ static partial class Tests
         Report At(int tick, int touched) => new Report { Tick = tick, GoalTick = touched, GoalX = goal, Alive = true, X = goal, Y = 5 };
         r.Hear(1, 1, At(98, 95)); r.Hear(2, 1, new Report { Tick = 90, GoalTick = -1, Alive = true, X = goal - 1, Y = 5 }); r.Step(none); Check(r.Phase == Phase.Running, "wartet nicht auf den Zweiten"); r.Hear(2, 1, At(96, 93)); r.Step(none); Check(r.Phase == Phase.Result && r.Winner == 2, $"frueherer Griff gewinnt nicht ({r.Winner})");
         r = new Race(new Sim(Course, new Params()), 3, new bool[3], 1, new[] { false, true, true }); r.Go(); for (int i = 0; i < 100; i++) r.Step(none); r.Hear(1, 1, At(98, 95)); int waited = 0; while (r.Phase == Phase.Running && waited < 200) { r.Step(none); waited++; } Check(r.Winner == 1 && waited <= Race.Patience + 1, $"wartet {waited} Schritte auf einen Stummen");
+        // The same step: further ahead wins. Exactly level: the higher box, so not always the same one.
+        int Level(int round, double ahead) { var q = new Race(new Sim(Course, new Params()), 3, new bool[3], 1, new[] { false, true, true }); q.Go(); while (q.Round < round) q.Step(none); while (q.Phase != Phase.Running || q.Tick < 100) q.Step(none); q.Hear(2, round, At(98, 95)); var o = At(98, 95); o.GoalX += ahead; q.Hear(1, round, o); q.Step(none); return q.Winner; }
+        Check(Level(1, .02) == 1 && Level(1, 0) == 2 && Level(3, 0) == 1, $"Gleichstand: {Level(1, .02)} {Level(1, 0)} {Level(3, 0)}");
         r.Hear(1, 2, At(5, -1)); r.Hear(0, 1, At(300, 299)); Check(r.Runners[0].X < goal, "Gast kann eine Figur des Hosts verschieben");
     }
 }

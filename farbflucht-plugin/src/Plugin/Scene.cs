@@ -68,7 +68,7 @@ namespace Farbflucht
 
         void Say(string text) { if (text == _said) return; _said = text; _wordSince = Time.time; }
 
-        public void Show(Race race, Vector3 middle, float halfHigh, float halfWide, float left, bool started, Vector3[] figures)
+        public void Show(IRace race, Vector3 middle, float halfHigh, float halfWide, float left, bool started, Vector3[] figures)
         {
             // The same front the figures are computed with. On very wide screens the new colour also covers what is left of the edge.
             var f = started ? race.Front : Core.Front.Waiting; float lo = middle.x - halfWide - 1, hi = middle.x + halfWide + 1, edge = f.Share <= 0 ? lo : Mathf.Min(hi, left + (float)(f.Share * Sim.Width));
@@ -87,7 +87,7 @@ namespace Farbflucht
                 _pointer[i].localPosition = new Vector3(left + 0.9f, figures[i].y + 0.9f, Front);
             }
 
-            Layout.Stack(_x, _y, _width, _shown, 0.75);
+            Layout.Stack(_x, _y, _width, _shown, 0.75, middle.y + halfHigh - 0.45);
             for (int i = 0; i < _names.Length; i++) if (_shown[i]) _names[i].Root.localPosition = new Vector3((float)_x[i], (float)_y[i], Front);
             float bottom = middle.y - halfHigh, top = bottom * BarTop;
             _bar.transform.localPosition = new Vector3(middle.x, (bottom - 1 + top) / 2, Front); _bar.transform.localScale = new Vector3(hi - lo, Mathf.Max(0, top - bottom + 1), 1);
@@ -115,7 +115,9 @@ namespace Farbflucht
         static Label _notice;
         public static void Notice(Camera cam, string text)
         {
-            if (_notice == null || _notice.Root == null) _notice = new Label(cam.transform, "Hinweis", new Vector3(0, 2.5f, 10), 0.5f, 200, 0.06f);
+            if (_notice == null || _notice.Root == null) { if (text == "") return; _notice = new Label(cam.transform, "Hinweis", Vector3.zero, 0.5f, 200, 0.06f); }
+            float half = cam.orthographic ? cam.orthographicSize : 10 * Mathf.Tan(cam.fieldOfView * Mathf.Deg2Rad / 2);
+            _notice.Root.localPosition = new Vector3(0, half * 0.62f, 10); _notice.Root.localScale = Vector3.one * (half / 8);
             _notice.Set(text, Color.yellow);
         }
     }

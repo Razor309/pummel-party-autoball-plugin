@@ -10,10 +10,14 @@ using ZP.Net;
 namespace Farbflucht
 {
     /// <summary>Lives on the minigame controller while our mod runs. Connects the computed race with the game: keys in, figures, camera,
-    /// texts and points out. The game sees a single round, our four rounds happen inside of it.</summary>
+    /// texts and points out. The game sees a single round, our four rounds happen inside of it.
+    /// The host has the race itself, everybody else a copy (Guest) that computes only the figures of that machine.</summary>
     sealed class RaceGame : MonoBehaviour
     {
         const float LeaveAfter = 0.5f;               // from the end of the last result to the end of the game
+        const float SetupInterval = 1, PluginWarningAfter = 6;
+        const int SendEvery = 2;                     // steps
+        const byte FromGuest = 0, FromHost = 1;      // first byte of every message, so nobody listens to the wrong side
 
         sealed class Man
         {
@@ -23,9 +27,9 @@ namespace Farbflucht
             public string Name;
             public Color Color;
             public float Height;                     // of the player object above the feet; the game uses the middle of the body
-            public bool CanAct;
+            public bool CanAct, WasAlive;
             public readonly Controls Controls = new Controls();
-            public Vector2 Before, Now;
+            public Vector2 Before, Now, Off;         // Off: what is left of the last correction by a message
             public float Facing = 1;
             public bool Human => Player != null && Player.IsOwner && !Player.GamePlayer.IsAI;
         }
@@ -38,7 +42,13 @@ namespace Farbflucht
         public static RaceGame Current { get; private set; }
 
         SimpleModController _controller;
-        Race _race;                                  // null until the players are there
+        Race _race;                                  // host only, null until the players are there
+        Guest _guest;                                // everybody else, null until the host has told his values
+        IRace _view;                                 // whichever of the two there is
+        short[] _ids = new short[0];
+        readonly HashSet<ushort> _withPlugin = new HashSet<ushort>();
+        readonly Snap _snap = new Snap(); readonly List<Report> _reports = new List<Report>();
+        static byte _game; ushort _seq; int _step, _missing, _sent, _received; float _began, _nextSetup; bool _wrongVersion;
         readonly List<Man> _men = new List<Man>();   // same order as in the race
         Keys[] _keys = new Keys[0];
         Scene _scene;
@@ -50,8 +60,9 @@ namespace Farbflucht
 
         public void Begin(SimpleModController controller, string modName)
         {
-            _controller = controller; _host = NetSystem.IsServer; Current = this;
-            Plugin.Log.LogInfo($"Farbflucht laeuft in \"{modName}\"{(_host ? "" : ", aber nicht als Host: geht noch nicht online")}.");
+            _controller = controller; _host = NetSystem.IsServer; _began = Time.time; NetBridge.EnsureRegistered(); Current = this;
+            if (!_host) Plugin.ReadParams();                             // only for the language, the values come from the host
+            Plugin.Log.LogInfo($"Farbflucht laeuft in \"{modName}\" als {(_host ? "Host" : "Mitspieler")}.");
         }
 
         void OnDestroy()
@@ -69,35 +80,93 @@ namespace Farbflucht
             if (players == null) return;
             if (_started)
             {
-                for (int i = 0; i < _men.Count; i++) if (_men[i].Player == null && _men[i].Id >= 0) { _men[i].Id = -1; _race.Leave(i); }
+                for (int i = 0; i < _men.Count; i++)
+                {
+                    var m = _men[i];
+                    if (m.Player == null) { if (m.Id >= 0) { m.Id = -1; _race.Leave(i); Plugin.Log.LogInfo($"{m.Name} ist gegangen, der Platz bleibt leer."); } }
+                    else if (_race.IsRemote(i) && m.Player.IsOwner) { _race.TakeOver(i); Plugin.Log.LogInfo($"{m.Name} ist gegangen, die Figur spielt jetzt der Host."); }
+                }
                 return;
             }
-            // Sorted by player number, so every machine comes to the same places.
-            var all = players.OfType<SimpleModPlayer>().Where(x => x.GamePlayer != null && x.CharacterMover != null).OrderBy(x => x.GamePlayer.GlobalID).Take(Track.Boxes).ToList();
+            var all = Ready().OrderBy(x => x.GamePlayer.GlobalID).Take(Track.Boxes).ToList();
             if (all.Count == 0 || all.Count == _men.Count && all.Zip(_men, (a, b) => a == b.Player).All(x => x)) return;
             _men.Clear();
-            foreach (var p in all)
-            {
-                var body = p.GetComponentInChildren<CharacterController>(true);
-                _men.Add(new Man
-                {
-                    Player = p, Mover = p.CharacterMover, Id = p.GamePlayer.GlobalID, Name = p.GamePlayer.Name, Color = p.GamePlayer.MOD_UIColor,
-                    Height = body == null ? 0.9f : (Mathf.Max(body.height / 2, body.radius) - body.center.y) * body.transform.lossyScale.y,
-                });
-            }
+            foreach (var p in all) _men.Add(NewMan(p));
             Prepare();
+        }
+
+        IEnumerable<SimpleModPlayer> Ready() => _controller.players.OfType<SimpleModPlayer>().Where(x => x.GamePlayer != null && x.CharacterMover != null);
+
+        static Man NewMan(SimpleModPlayer p)
+        {
+            var body = p.GetComponentInChildren<CharacterController>(true);
+            return new Man
+            {
+                Player = p, Mover = p.CharacterMover, Id = p.GamePlayer.GlobalID, Name = p.GamePlayer.Name, Color = p.GamePlayer.MOD_UIColor,
+                Height = body == null ? 0.9f : (Mathf.Max(body.height / 2, body.radius) - body.center.y) * body.transform.lossyScale.y,
+            };
         }
 
         void Prepare()
         {
             _men.RemoveAll(m => m.Player == null);
-            if (_men.Count == 0) { _scene?.Destroy(); _scene = null; _race = null; _started = _done = false; return; }
+            if (_men.Count == 0) { _scene?.Destroy(); _scene = null; _view = _race = null; _started = _done = false; return; }
             var par = Plugin.ReadParams(); var sim = new Sim(Track.Stadtrand(), par);
-            _race = new Race(sim, _men.Count, _men.Select(m => m.Player.IsOwner && m.Player.GamePlayer.IsAI && Plugin.BotsPlay).ToArray(), Random.Range(0, 1 << 20));
+            _view = _race = new Race(sim, _men.Count, _men.Select(m => m.Player.IsOwner && m.Player.GamePlayer.IsAI && Plugin.BotsPlay).ToArray(), Random.Range(0, 1 << 20), _men.Select(m => !m.Player.IsOwner).ToArray());
+            _ids = _men.Select(m => (short)m.Id).ToArray(); _game++; _nextSetup = 0;
             _keys = new Keys[_men.Count];
-            _scene?.Destroy(); _scene = new Scene(sim.Track, _men.Select(m => m.Color).ToArray(), _men.Select(m => m.Name).ToArray(), _men.Select(m => Plugin.BotNames || !m.Player.GamePlayer.IsAI).ToArray());
+            Fresh(sim.Track);
+        }
+
+        /// <summary>Everything for the picture anew, for a game that has not begun yet.</summary>
+        void Fresh(Track track)
+        {
+            _scene?.Destroy(); _scene = new Scene(track, _men.Select(m => m.Color).ToArray(), _men.Select(m => m.Name).ToArray(), _men.Select(m => Plugin.BotNames || m.Player != null && !m.Player.GamePlayer.IsAI).ToArray());
             _acc = 0; _over = -1; _done = _left = _started = false; _round = 0; _phase = Phase.Countdown;
             Remember(); Remember();
+        }
+
+        // ---------------------------------------------------------------- messages
+
+        void Send(byte[] d, bool reliable)
+        {
+            var x = new byte[d.Length + 1]; x[0] = _host ? FromHost : FromGuest; System.Buffer.BlockCopy(d, 0, x, 1, d.Length); _sent++;
+            NetBridge.Send(_controller, reliable ? NetRPCDelivery.RELIABLE_ORDERED : NetRPCDelivery.UNRELIABLE_SEQUENCED, x);
+        }
+
+        public void OnMessage(NetPlayer sender, byte[] signed)
+        {
+            if (signed == null || signed.Length < 2 || signed[0] != (_host ? FromGuest : FromHost)) return;
+            var data = new byte[signed.Length - 1]; System.Buffer.BlockCopy(signed, 1, data, 0, data.Length); _received++;
+            if (!Wire.ReadHeader(data, out var type, out byte version)) return;
+            if (_host)
+            {
+                if (version != Wire.Version || sender == null) return;
+                if (type == Msg.Hello) { if (_withPlugin.Add(sender.UserID)) Plugin.Log.LogInfo($"Mitspieler {sender.UserID} hat das Plugin."); }
+                else if (_race != null && type == Msg.Reports && Wire.TryReports(data, out byte game, out int round, _reports) && game == _game)
+                    foreach (var r in _reports)
+                    {
+                        // Nobody may speak for others.
+                        int i = System.Array.IndexOf(_ids, r.Id); var p = i < 0 ? null : _men[i].Player;
+                        if (p != null && !p.IsOwner && p.GamePlayer.NetOwner == sender) _race.Hear(i, round, r);
+                    }
+                return;
+            }
+            _wrongVersion = version != Wire.Version; if (_wrongVersion) return;
+            if (type == Msg.Setup && Wire.TrySetup(data, out byte g, out var par, out var ids)) { Join(g, par, ids); Send(Wire.Hello(), true); }
+            else if (type == Msg.Snapshot && _guest != null && Wire.TrySnapshot(data, _snap)) _guest.Hear(_snap);
+        }
+
+        /// <summary>The host has told values and order of the players. He repeats that every second.</summary>
+        void Join(byte game, Params par, short[] ids)
+        {
+            if (_guest != null && _guest.Game == game || _controller.players == null) return;
+            var men = ids.Select(id => { var p = Ready().FirstOrDefault(x => x.GamePlayer.GlobalID == id); return p == null ? new Man { Id = id, Name = "", Color = Color.grey } : NewMan(p); }).ToList();
+            if (men.Any(m => m.Player == null) && ++_missing <= 3) return;      // the game may still be creating them
+            _missing = 0; _men.Clear(); _men.AddRange(men); _ids = ids;
+            _view = _guest = new Guest(Track.Stadtrand(), par, game, ids, men.Select(m => m.Human).ToArray());
+            Fresh(_guest.Sim.Track);
+            Plugin.Log.LogInfo($"Werte vom Host: {ids.Length} Figuren, davon {men.Count(m => m.Human)} an diesem Rechner.");
         }
 
         /// <summary>Called by the game while it checks whether a player may act. True = we take over the buttons.</summary>
@@ -114,7 +183,7 @@ namespace Farbflucht
             {
                 var m = _men[i];
                 if (m.Mover != mover) continue;
-                var r = _race.Runners[i]; bool moves = r.Alive && _race.Phase == Phase.Running;
+                var r = _view.Runners[i]; bool moves = r.Alive && _view.Phase == Phase.Running;
                 mover.Velocity = moves ? new Vector3((float)r.Vx, r.Grounded ? 0 : (float)r.Vy, 0) : Vector3.zero;
                 mover.Grounded = r.Grounded;
                 MovementAxis(mover) = moves && Mathf.Abs((float)r.Vx) > 0.5f ? new Vector2(m.Facing, 0) : Vector2.zero;
@@ -134,7 +203,7 @@ namespace Farbflucht
             var agent = Agent(m.Player); if (agent != null && agent.enabled) agent.enabled = false;
             var body = m.Player.Controller; if (body != null && body.enabled) body.enabled = false;      // nothing of the game pushes the figures
             // Whoever is out waits behind the camera. The game must not count anybody as dead, it knows only one round.
-            Vector3 at = _race.Runners[i].Alive ? (Vector3)Vector2.Lerp(m.Before, m.Now, Part) : new Vector3(Left, 0, -60);
+            Vector3 at = _view.Runners[i].Alive ? (Vector3)Vector2.Lerp(m.Before, m.Now, Part) : new Vector3(Left, 0, -60);
             m.Player.transform.SetPositionAndRotation(at + Vector3.up * m.Height, Quaternion.LookRotation(new Vector3(m.Facing, 0, 0)));
         }
 
@@ -142,40 +211,51 @@ namespace Farbflucht
 
         void Update()
         {
-            if (!_host) return;
             bool playing = _controller.State == MinigameControllerState.Playing;
-            if (_done) { if (!playing) _left = true; else if (_left) Prepare(); }        // the mod may be set to several rounds
-            FindMen();
-            if (_race == null) return;
+            if (_host && _done) { if (!playing) _left = true; else if (_left) Prepare(); }        // the mod may be set to several rounds
+            if (_host) FindMen();
+            if (_host && _race != null && Time.time >= _nextSetup) { _nextSetup = Time.time + SetupInterval; Send(Wire.Setup(_game, _race.Sim.Par, _ids), true); }
+            if (_view == null) return;
 
-            foreach (var m in _men)
+            for (int i = 0; i < _men.Count; i++)
             {
-                if (!m.Human) continue;
+                var m = _men[i]; if (!m.Human) continue;
+                if (_guest != null && !_guest.Owns(i)) _guest.Own(i);
                 if (m.CanAct && m.Player.GamePlayer.RewiredPlayer != null) m.Controls.Read(m.Player.GamePlayer.RewiredPlayer); else m.Controls.Clear();
             }
             if (!playing) { _clockHidden = false; return; }
-            if (!_started) { _started = true; _race.Go(); Plugin.Log.LogInfo($"Rennen beginnt mit {_men.Count} Figuren, davon {_men.Count(m => m.Human)} Menschen."); }
+            if (!_started) { _started = true; _race?.Go(); Plugin.Log.LogInfo($"Rennen beginnt mit {_men.Count} Figuren, davon {_men.Count(m => m.Human)} Menschen."); }
             // The game would end the round as soon as its own clock is at zero. Ours decides when that is.
             _controller.TimeRemaining = _done ? 0 : 60; HideClock();
 
             _acc = Mathf.Min(_acc + Time.deltaTime, 0.1f);               // after a hang the race does not run to catch up
             for (; _acc >= Sim.Dt; _acc -= (float)Sim.Dt) Step();
-            if (_race.Phase == Phase.Over) { if (_over < 0) { _over = Time.time; Plugin.Log.LogInfo("Schluss: " + string.Join(", ", _men.Select((m, i) => $"{m.Name} {_race.Points[i]}"))); } if (Time.time - _over > LeaveAfter) _done = true; }
+            if (_race != null && _race.Phase == Phase.Over) { if (_over < 0) { _over = Time.time; Plugin.Log.LogInfo("Schluss: " + string.Join(", ", _men.Select((m, i) => $"{m.Name} {_race.Points[i]}"))); } if (Time.time - _over > LeaveAfter) _done = true; }
             if (Plugin.Diagnose) Diagnose();
         }
 
         void Step()
         {
-            for (int i = 0; i < _men.Count; i++) _keys[i] = _men[i].Human ? _men[i].Controls.Take() : new Keys();
-            var alive = _race.Runners.Select(r => r.Alive).ToArray();
-            float t = Time.realtimeSinceStartup;
-            _race.Step(_keys);
+            float t = Time.realtimeSinceStartup; bool send = ++_step % SendEvery == 0;
+            if (_race != null)
+            {
+                for (int i = 0; i < _men.Count; i++) _keys[i] = _men[i].Human ? _men[i].Controls.Take() : new Keys();
+                _race.Step(_keys);
+                if (send) { _race.Fill(_snap, _game, ++_seq, _ids); Send(Wire.Snapshot(_snap), false); }
+            }
+            else
+            {
+                _guest.Step(i => _men[i].Controls.Take());
+                if (send) { _guest.Report(_reports); if (_reports.Count > 0) Send(Wire.Reports(_guest.Game, _guest.Round, _reports), false); }
+            }
             _slowest = Mathf.Max(_slowest, Time.realtimeSinceStartup - t);
-            for (int i = 0; i < _men.Count; i++) if (alive[i] && !_race.Runners[i].Alive && _race.Phase != Phase.Countdown) _scene.Out(_men[i].Now, i);
+            // Compared with the last step and not with a moment ago: a message may have come in between.
+            for (int i = 0; i < _men.Count; i++) if (_men[i].WasAlive && !_view.Runners[i].Alive && _view.Phase != Phase.Countdown) _scene.Out(_men[i].Now, i);
             Remember();
-            if (_race.Phase == _phase) return;
-            _phase = _race.Phase;
+            if (_view.Phase == _phase) return;
+            _phase = _view.Phase;
             if (_phase != Phase.Result) return;
+            if (_race == null) { Plugin.Log.LogInfo($"Runde {_view.Round}: {_view.Ending}, Sieger {(_view.Winner < 0 ? "-" : _men[_view.Winner].Name)}, Uhr um {_guest.Corrected} Schritte gestellt."); return; }
             Plugin.Log.LogInfo($"Runde {_race.Round}: {_race.Ending} nach {_race.Time:0.0} s, Punkte {string.Join(" ", _race.RoundPoints)}, Weite {string.Join(" ", _race.Reach.Select(x => x.ToString("0")))}.");
             for (int i = 0; i < _men.Count; i++) if (_men[i].Player != null) _men[i].Player.Score += (short)_race.RoundPoints[i];
         }
@@ -183,11 +263,16 @@ namespace Farbflucht
         /// <summary>Takes over the places after a step. The picture is drawn between the last two, so it runs smoothly at any frame rate.</summary>
         void Remember()
         {
-            bool cut = _race.Round != _round; _round = _race.Round;           // new round: everybody is simply there, nobody glides
-            _leftBefore = cut ? _race.Left : _leftNow; _leftNow = _race.Left;
+            bool cut = _view.Round != _round; _round = _view.Round;           // new round: everybody is simply there, nobody glides
+            _leftBefore = cut ? _view.Left : _leftNow; _leftNow = _view.Left;
             for (int i = 0; i < _men.Count; i++)
             {
-                var r = _race.Runners[i]; var m = _men[i]; var now = new Vector2((float)r.X, (float)r.Y);
+                var r = _view.Runners[i]; var m = _men[i]; _view.Seen(i, out double x, out double y); var now = new Vector2((float)x, (float)y);
+                // Figures of other machines jump a little with every message that did not come as guessed. That is spread over some steps.
+                bool other = _race != null ? _race.IsRemote(i) : !_guest.Owns(i);
+                m.Off = cut || !other || !r.Alive || !m.WasAlive ? Vector2.zero : (m.Now + new Vector2((float)r.Vx, r.Grounded ? 0 : (float)r.Vy) * (float)Sim.Dt - now) * 0.6f;
+                if (m.Off.sqrMagnitude > 9) m.Off = Vector2.zero;
+                now += m.Off; m.WasAlive = r.Alive;
                 m.Before = cut ? now : m.Now; m.Now = now;
                 if (cut) m.Facing = 1; else if (r.Alive && Mathf.Abs((float)r.Vx) > 0.5f) m.Facing = Mathf.Sign((float)r.Vx);
             }
@@ -205,8 +290,8 @@ namespace Farbflucht
         {
             if (Time.time < _nextDiag) return;
             _nextDiag = Time.time + 1;
-            Plugin.Log.LogInfo($"DIAG {_race.Phase} Runde {_race.Round} Zeit {_race.Time:0.0} Bild ab {_race.Left:0.0}, {Time.unscaledDeltaTime * 1000:0} ms je Bild, laengster Schritt {_slowest * 1000:0.0} ms; " + string.Join(" ", _race.Runners.Select(r => r.Alive ? $"({r.X:0.0} {r.Y:0.0})" : "raus")));
-            _slowest = 0;
+            Plugin.Log.LogInfo($"DIAG {(_host ? "Host" : "Gast")} {_view.Phase} Runde {_view.Round} Zeit {_view.Time:0.0} Bild ab {_view.Left:0.0}, gesendet {_sent}, empfangen {_received}, {Time.unscaledDeltaTime * 1000:0} ms je Bild, laengster Schritt {_slowest * 1000:0.0} ms; " + string.Join(" ", _view.Runners.Select(r => r.Alive ? $"({r.X:0.0} {r.Y:0.0})" : "raus")));
+            _slowest = 0; _sent = _received = 0;
         }
 
         // ---------------------------------------------------------------- picture
@@ -215,18 +300,27 @@ namespace Farbflucht
         {
             var cam = Cam(_controller);
             if (cam == null) return;
-            if (!_host) { Scene.Notice(cam, Texts.NotOnline); return; }
-            if (_race == null || _scene == null) return;
+            Scene.Notice(cam, Warning());
+            if (_view == null || _scene == null) return;
             for (int i = 0; i < _men.Count; i++) Place(i);
 
             PlainColours(cam);
             // Our camera always fills the whole picture of the game, so shares of its height are enough. Camera.rect is not to be trusted in the editor.
-            Layout.View(cam.aspect, _race.Sim.Par[P.BarShare], out double half, out double centre);
+            Layout.View(cam.aspect, (_race?.Sim ?? _guest.Sim).Par[P.BarShare], out double half, out double centre);
             float size = (float)half, left = Left;
             cam.orthographic = true; cam.orthographicSize = size; cam.nearClipPlane = 0.1f; cam.farClipPlane = Mathf.Max(cam.farClipPlane, 100);
             var middle = new Vector3(left + (float)Sim.Width / 2, (float)centre, 0);
             cam.transform.SetPositionAndRotation(middle + Vector3.back * 20, Quaternion.identity);
-            _scene.Show(_race, middle, size, size * cam.aspect, left, _started, _men.Select(m => (Vector3)Vector2.Lerp(m.Before, m.Now, Part)).ToArray());
+            _scene.Show(_view, middle, size, size * cam.aspect, left, _view.Round > 1 || _view.Phase != Phase.Countdown, _men.Select(m => (Vector3)Vector2.Lerp(m.Before, m.Now, Part)).ToArray());
+        }
+
+        string Warning()
+        {
+            if (_wrongVersion) return Texts.OtherVersion;
+            if (Time.time - _began < PluginWarningAfter) return "";
+            if (!_host) return _guest == null ? Texts.HostWithout : "";
+            var names = _men.Where(m => m.Player != null && !m.Player.IsOwner && m.Player.GamePlayer.NetOwner != null && !_withPlugin.Contains(m.Player.GamePlayer.NetOwner.UserID)).Select(m => m.Name).ToArray();
+            return names.Length == 0 ? "" : Texts.Without(string.Join(", ", names));
         }
 
         /// <summary>The game makes all colours stronger. The background and a bar of its colour must look exactly alike.</summary>

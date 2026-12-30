@@ -33,6 +33,7 @@ namespace Farbflucht.Core
         public const int Silence = 180;
         /// Steps. The trophy waits at most this long for the reports of the others.
         public const int Patience = 30;
+        const double Level = .001;                   // messages carry shorter numbers, so equal is only nearly equal
 
         public const double CountdownSeconds = 2.0, ResultSeconds = 3.4;      // 3, 2, 1 and GO with half a second each
 
@@ -154,19 +155,29 @@ namespace Farbflucht.Core
             else if (Time >= Sim.Par[P.RoundSeconds]) Finish(Ending.TimeUp);
         }
 
-        /// Who touched the trophy first, by the clock everybody counts from GO. In the same step the one further ahead wins.
+        /// Who touched the trophy first, by the clock everybody counts from GO. In the same step the one further ahead wins. Exactly level (happens
+        /// to people who run without a mistake): the one with the higher box, he had the longer way, and the boxes change every round.
         int First()
         {
             int best = -1;
             for (int i = 0; i < Count; i++)
-                if (_goalTick[i] >= 0 && !_gone[i] && (best < 0 || _goalTick[i] < _goalTick[best] || _goalTick[i] == _goalTick[best] && _goalX[i] > _goalX[best])) best = i;
+                if (_goalTick[i] >= 0 && !_gone[i] && (best < 0 || Before(i, best))) best = i;
             return best;
         }
+
+        bool Before(int a, int b)
+        {
+            if (_goalTick[a] != _goalTick[b]) return _goalTick[a] < _goalTick[b];
+            double ahead = _goalX[a] - _goalX[b];
+            return Math.Abs(ahead) > Level ? ahead > 0 : Box(a) > Box(b);
+        }
+
+        int Box(int i) => (i + (Round - 1) * 3) % Track.Boxes;
 
         /// Nobody can have been earlier any more: everybody still running has reported beyond that moment.
         bool Settled(int first)
         {
-            for (int i = 0; i < Count; i++) if (_remote[i] && Runners[i].Alive && _goalTick[i] < 0 && _heard[i] < _goalTick[first]) return false;
+            for (int i = 0; i < Count; i++) if (_remote[i] && Runners[i].Alive && _goalTick[i] < 0 && _heard[i] <= _goalTick[first]) return false;     // what happened in step n is in the report of n + 1
             return true;
         }
 

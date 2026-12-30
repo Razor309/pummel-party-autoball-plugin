@@ -8,7 +8,7 @@ using HarmonyLib;
 
 namespace Farbflucht
 {
-    [BepInPlugin("freizeit.farbflucht", "Farbflucht", "0.1.1")]
+    [BepInPlugin("freizeit.farbflucht", "Farbflucht", "0.2.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
@@ -47,7 +47,7 @@ namespace Farbflucht
         internal static void Install(Harmony harmony)
         {
             // Looks up all private game fields now. If one is missing, this fails here and not later in a normal game.
-            foreach (var t in new[] { typeof(PatchInitialize), typeof(RaceGame) })
+            foreach (var t in new[] { typeof(PatchInitialize), typeof(NetBridge), typeof(RaceGame) })
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(t.TypeHandle);
             harmony.PatchAll(typeof(Plugin).Assembly);
         }
