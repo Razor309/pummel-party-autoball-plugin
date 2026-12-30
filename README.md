@@ -9,6 +9,10 @@ BepInEx-Plugins für Pummel Party 1.14.1k. Jeder Mitspieler braucht dieselben Pl
 | `dodgeball-plugin/` | TF2 Dodgeball | `MCP_Dodgeball` |
 | `blobvolley-plugin/` | Blob-Volleyball (Blobby Volley) | `MCP_Blob_Volley` |
 | `haxball-plugin/` | Scheibenkick (HaxBall) | `MCP_Scheibenkick` |
+| `farbflucht-plugin/` | Farbflucht (Runbow) | `MCP_Farbflucht` |
+| `gungame-plugin/` | Waffenleiter (Gun Game) | `MCP_Waffenleiter` |
+| `pfeilhagel-plugin/` | Pfeilhagel (TowerFall) | `MCP_Pfeilhagel` |
+| `vollschwung-plugin/` | Vollschwung (Lethal League) | `MCP_Vollschwung` |
 | `pinganzeige-plugin/` | Ping-Anzeige (Taste F8) | keine, wirkt in jeder Lobby |
 
 Die Mods dazu baut das Repo `pummel-party-minigames`. Dort liegt dieses Repo als Ordner `plugins/`.
@@ -25,6 +29,11 @@ Online erkennt das Spiel eine Nachricht nur an ihrer Nummer, sie muss bei allen 
 | 42 | TF2 Dodgeball |
 | 43 | Blobby Volley |
 | 44 | HaxBall |
+| 45 | Pfeilhagel (TowerFall) |
+| 46 | Vollschwung (Lethal League) |
+| 47 | Waffenleiter (Gun Game) |
+
+Nächste freie Nummer: 48. Farbflucht 0.1.0 schickt noch keine Nachrichten und bekommt ihre Nummer vor dem Online-Schritt.
 
 Ein neues Plugin nimmt die nächste freie Nummer. Ältere Fassungen nahmen einfach den nächsten freien Platz und passen online nicht zu den neuen.
 
