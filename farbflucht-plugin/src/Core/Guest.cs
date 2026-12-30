@@ -1,0 +1,156 @@
+using System;
+using System.Collections.Generic;
+
+namespace Farbflucht.Core
+{
+    /// <summary>The race on a machine that is not the host. Its own figures are computed here, so keys answer at once and nobody falls from a bar he still sees.
+    /// Picture, rounds and winner come from the host. The clock runs behind the host's by the time a message takes: what arrives then fits exactly to what is shown.</summary>
+    public sealed class Guest : IRace
+    {
+        const int Window = 20;                       // reports of the host that are compared before the clock is corrected
+        public const int Jump = 30;                  // steps. A larger difference is not caught up step by step
+        const int Alone = 60;                        // steps without the host. Then everything stands still until he is back
+
+        public readonly Sim Sim;
+        public readonly byte Game;
+        public readonly short[] Ids;
+        public Runner[] Runners { get; }
+        public Phase Phase { get; private set; }
+        public Ending Ending { get; private set; }
+        public int Round { get; private set; }
+        public int Winner { get; private set; } = -1;
+        public double Left { get; private set; }
+        public int Tick { get; private set; }
+        public double Wait { get; private set; } = Race.CountdownSeconds;
+        public double Time => Tick * Sim.Dt;
+        public int Rounds => (int)Math.Round(Sim.Par[P.Rounds]);
+        public Front Front => Phase == Phase.Countdown ? Front.Waiting : Front.At(Time, Sim.Par);
+        /// For the log: corrections of the clock in steps.
+        public int Corrected { get; private set; }
+
+        readonly bool[] _own;
+        readonly Runner[] _shown;                    // of others: from the last message on by guessing
+        readonly int[] _age, _goalTick; readonly double[] _goalX;
+        bool _any; ushort _seq;
+        int _compared, _ahead = int.MinValue, _owed, _sinceExtra, _silent;     // owed > 0: steps to catch up, < 0: steps to wait
+        double _hostLeft, _hostSpeed; int _hostTick;
+
+        public Guest(Track track, Params p, byte game, short[] ids, bool[] own)
+        {
+            Sim = new Sim(track, p); Game = game; Ids = ids; _own = own; int n = ids.Length;
+            Runners = new Runner[n]; _shown = new Runner[n]; _age = new int[n]; _goalTick = new int[n]; _goalX = new double[n];
+            Begin(1);
+        }
+
+        public bool Owns(int i) => _own[i];
+        /// The game has created the player object of this machine a little later than the message came.
+        public void Own(int i) => _own[i] = true;
+
+        void Begin(int round)
+        {
+            Round = round; Phase = Phase.Countdown; Ending = Ending.None; Winner = -1; Left = _hostLeft = _hostSpeed = 0; Tick = _hostTick = 0; Wait = Race.CountdownSeconds;
+            _compared = _owed = 0; _ahead = int.MinValue;
+            for (int i = 0; i < Runners.Length; i++) { Runners[i] = _shown[i] = Runner.InBox(i + (round - 1) * 3, 0); _age[i] = 0; _goalTick[i] = -1; }
+        }
+
+        // ---------------------------------------------------------------- from the host
+
+        public void Hear(Snap s)
+        {
+            if (s.Game != Game || s.Figures.Count != Ids.Length || _any && (short)(s.Seq - _seq) <= 0) return;
+            _any = true; _seq = s.Seq; _silent = 0;
+            if (s.Round != Round) Begin(s.Round);
+
+            if (s.Phase == Phase.Countdown) { if (Phase == Phase.Countdown) Wait = Math.Min(Wait, s.Wait); }
+            else if (s.Phase == Phase.Running)
+            {
+                if (Phase == Phase.Countdown) { Phase = Phase.Running; Wait = 0; SetClock(s.Tick); }
+                else if (Phase == Phase.Running) Compare(s.Tick);
+            }
+            else
+            {
+                if (Phase < Phase.Result) Tick = s.Tick;             // the last picture of the host
+                Phase = s.Phase; Ending = s.Ending; Winner = s.Winner; Wait = s.Wait;
+            }
+
+            if (s.Tick > _hostTick) { _hostSpeed = Math.Max(0, Math.Min(Sim.Par[P.CamSpeed] * Sim.Dt, (s.Left - _hostLeft) / (s.Tick - _hostTick))); }
+            _hostLeft = s.Left; _hostTick = s.Tick;
+
+            for (int i = 0; i < Ids.Length; i++)
+            {
+                var f = s.Figures[i];
+                if (_own[i])
+                {
+                    if (!f.Alive && s.Phase == Phase.Running) Runners[i].Alive = false;      // the host has not heard from us for too long
+                    continue;
+                }
+                ref var r = ref Runners[i]; r.X = f.X; r.Y = f.Y; r.Vx = f.Vx; r.Vy = f.Vy; r.Grounded = f.Grounded; r.Alive = f.Alive; _age[i] = 0; _shown[i] = r;
+            }
+        }
+
+        /// The least delayed message of a while tells how the clocks really stand to each other. All later ones were only held up on the way.
+        void Compare(int host)
+        {
+            if (Math.Abs(host - Tick) > Jump) { SetClock(host); return; }
+            _ahead = Math.Max(_ahead, host - Tick);
+            if (++_compared < Window) return;
+            if (Math.Abs(_ahead) >= 2) { _owed = _ahead; Corrected += Math.Abs(_ahead); }
+            _compared = 0; _ahead = int.MinValue;
+        }
+
+        void SetClock(int tick)
+        {
+            double by = (tick - Tick) * Sim.Dt; Corrected += Math.Abs(tick - Tick);
+            for (int i = 0; i < Runners.Length; i++) { Runners[i].LastGround += by; Runners[i].Wanted += by; _goalTick[i] = Math.Min(_goalTick[i], tick); }
+            Tick = tick; _compared = _owed = 0; _ahead = int.MinValue;
+        }
+
+        // ---------------------------------------------------------------- one step
+
+        /// <param name="keys">for the figures of this machine. Asked only when a step is really computed, so no press gets lost</param>
+        public void Step(Func<int, Keys> keys)
+        {
+            if (Phase == Phase.Countdown)
+            {
+                // The host starts the first round when his game does. From the second round on everybody counts down alone, corrected by the host.
+                if (_any && Round > 1 && (Wait -= Sim.Dt) <= 1e-9) { Phase = Phase.Running; Wait = 0; }
+                return;
+            }
+            if (Phase != Phase.Running || ++_silent > Alone) return;
+            _sinceExtra++;
+            if (_owed < 0 && _sinceExtra >= 3) { _owed++; _sinceExtra = 0; _compared = 0; _ahead = int.MinValue; return; }
+            One(keys);
+            if (_owed > 0 && _sinceExtra >= 3) { _owed--; _sinceExtra = 0; _compared = 0; _ahead = int.MinValue; One(keys); }
+        }
+
+        void One(Func<int, Keys> keys)
+        {
+            double t = Time; var front = Front.At(t, Sim.Par);
+            for (int i = 0; i < Runners.Length; i++)
+            {
+                if (!_own[i]) { if (++_age[i] <= Sim.GuessFor) Sim.Guess(ref _shown[i], t, front, Left); continue; }
+                if (!Runners[i].Alive) continue;
+                var k = keys(i); Sim.Step(ref Runners[i], k.Dir, k.Jump, t, front, Left);
+                if (Runners[i].Alive && _goalTick[i] < 0 && Runners[i].X >= Sim.Track.Goal) { _goalTick[i] = Tick; _goalX[i] = Runners[i].X; }
+            }
+            Tick++;
+            // Glides after the picture of the host, never backwards and never much faster than it can run.
+            double want = _hostLeft + _hostSpeed * Math.Max(0, Math.Min(12, Tick - _hostTick));
+            Left += Math.Max(0, Math.Min(Sim.Par[P.CamSpeed] * Sim.Dt * 1.5, want - Left));
+        }
+
+        public void Seen(int i, out double x, out double y) { var r = _own[i] ? Runners[i] : _shown[i]; x = r.X; y = r.Y; }
+
+        /// <summary>What this machine tells the host. Also when out: the message about it could have been lost.</summary>
+        public void Report(List<Report> into)
+        {
+            into.Clear();
+            for (int i = 0; i < Ids.Length; i++)
+                if (_own[i])
+                {
+                    var r = Runners[i];
+                    into.Add(new Report { Id = Ids[i], Tick = Tick, GoalTick = Math.Min(_goalTick[i], Tick), GoalX = _goalX[i], Alive = r.Alive, Grounded = r.Grounded, X = r.X, Y = r.Y, Vx = r.Vx, Vy = r.Vy });
+                }
+        }
+    }
+}
