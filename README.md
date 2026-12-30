@@ -32,8 +32,9 @@ Online erkennt das Spiel eine Nachricht nur an ihrer Nummer, sie muss bei allen 
 | 45 | Pfeilhagel (TowerFall) |
 | 46 | Vollschwung (Lethal League) |
 | 47 | Waffenleiter (Gun Game) |
+| 48 | Farbflucht (Runbow), ab 0.2.0 |
 
-Nächste freie Nummer: 48. Farbflucht 0.1.0 schickt noch keine Nachrichten und bekommt ihre Nummer vor dem Online-Schritt.
+Nächste freie Nummer: 49.
 
 Ein neues Plugin nimmt die nächste freie Nummer. Ältere Fassungen nahmen einfach den nächsten freien Platz und passen online nicht zu den neuen.
 
