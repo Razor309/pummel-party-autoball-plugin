@@ -17,7 +17,9 @@ for src, (folder, title) in names.items():
     for word in (here.parent.parent / 'privat.txt').read_text(encoding='utf-8').split():  # keine Pfade oder Adressen vom Baurechner mitgeben, Liste ausserhalb des Repos
         assert word.encode() not in dll and word.encode('utf-16le') not in dll, f'{folder}: enthaelt {word}'
     files.append((f'BepInEx/plugins/{folder}/{folder}.Plugin.dll', dll)); lines.append(f'{title}: {v}')
-files.append(('BepInEx/plugins/Minigame-Plugins.txt', ('\r\n'.join(lines) + '\r\n').encode('utf-8-sig')))
+info = 'BepInEx/plugins/Minigame-Plugins.txt'
+lines += ['', 'Dateien:'] + [n for n, _ in files] + [info]  # danach richten sich Installer und Deinstaller
+files.append((info, ('\r\n'.join(lines) + '\r\n').encode('utf-8-sig')))
 out = here.parent.parent / 'weitergabe'; out.mkdir(exist_ok=True)
 z = out / ('Minigame-Plugins-' + '-'.join([day] + sys.argv[1:2]) + '.zip')
 with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED) as f:

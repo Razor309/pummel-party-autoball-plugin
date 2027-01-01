@@ -52,6 +52,10 @@ Neue Version: `<Version>` in der `.csproj` des Plugins und den Stand in seiner R
 
 Beim Bauen schreibt .NET die Kennung des aktuellen Commits in die Datei. Die ZIPs von Autoball bis 0.3.1 entstanden vor dem Umzug in dieses Repo und tragen deshalb alte Kennungen, der Code ist derselbe (nachgebaut und verglichen).
 
+## An Mitspieler verteilen
+
+`python paket-alle.py` packt die im Spiel eingespielten Plugins, `bash paket-release.sh <ZIP> --ausfuehren` veröffentlicht sie als Release `paket-<Datum>`. Der Installationsassistent aus `pummel-party-minigames` lädt immer das neueste Release. Andere Releases hier deshalb nur mit `--latest=false` anlegen.
+
 ## Lizenz
 
 [PolyForm Noncommercial 1.0.0](LICENSE.md): Du darfst alles hier nutzen, ändern und weitergeben, aber nicht kommerziell. Gib dabei die Lizenz und die Zeile „Required Notice“ mit.
